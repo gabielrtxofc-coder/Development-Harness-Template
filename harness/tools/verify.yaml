@@ -1,0 +1,160 @@
+# Tool contract: verify (tool-contract/0.1).
+# Code: tools/verify (Python 3 stdlib). Tests: tools/verify.test.py.
+# Reference: TOOL_CONTRACTS.md at the pinned Core ref (see harness/harness.yaml).
+# Schema validation: see ARCHITECTURE.md, section 9.
+
+contract: tool-contract/0.1
+id: verify
+name: Project Verifier
+version: 0.1.0
+kind: tool
+provided_by: functional:development-harness-template
+summary: Executes declared project verification checks (tests, builds, linters, static checks) from project.json and reports structured JSON results with security and resource limits.
+description: >
+  Project verification runner. Reads a minimal project.json configuration inside
+  the workspace and runs declared checks directly via structured argv (no shell),
+  enforcing per-check timeouts with process-group termination, workspace/symlink
+  path boundary checks, output size caps, and secret/env redaction. Supports
+  --dry-run to validate configuration and preview checks without executing them.
+  Security boundary note: this tool does NOT provide OS-level sandboxing or
+  containerization; executed commands run with the host user's OS permissions
+  (relying on the host sandbox for OS isolation).
+operations:
+  - name: verify
+    summary: Validate project.json and run (or dry-run) the selected verification checks.
+    risk: execute
+    idempotent: true
+    input:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Workspace root directory (CLI --path, default current directory).
+        config:
+          type: string
+          description: Path to project.json inside the workspace (CLI --config, default <path>/project.json).
+        check:
+          type: array
+          items:
+            type: string
+          description: Run only checks with matching id (CLI --check, repeatable).
+        kind:
+          type: array
+          items:
+            type: string
+            enum: [test, build, lint, static, custom]
+          description: Run only checks of matching kind (CLI --kind, repeatable).
+        dry_run:
+          type: boolean
+          description: Validate config and report planned checks with status not_run without executing them (CLI --dry-run).
+        timeout:
+          type: number
+          description: Override timeout in seconds for all checks (CLI --timeout, max 600).
+        max_output_bytes:
+          type: integer
+          description: Max captured bytes per stream (stdout/stderr) per check (CLI --max-output-bytes, default 65536, max 1048576).
+        fail_fast:
+          type: boolean
+          description: Stop executing remaining checks after the first failure (CLI --fail-fast).
+      additionalProperties: false
+    output:
+      type: object
+      description: Overall verification status, summary counts, and per-check results.
+      properties:
+        status:
+          type: string
+          enum: [passed, failed, dry_run]
+        dry_run:
+          type: boolean
+        project:
+          type: [string, "null"]
+        workspace:
+          type: string
+        config:
+          type: string
+        summary:
+          type: object
+          properties:
+            total: { type: integer }
+            passed: { type: integer }
+            failed: { type: integer }
+            timed_out: { type: integer }
+            error: { type: integer }
+            not_run: { type: integer }
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              kind: { type: string }
+              status:
+                type: string
+                enum: [passed, failed, timed_out, error, not_run]
+              exit_code: { type: [integer, "null"] }
+              duration_ms: { type: integer }
+              command:
+                type: array
+                items: { type: string }
+              cwd: { type: string }
+              stdout: { type: string }
+              stderr: { type: string }
+              truncated: { type: boolean }
+              reason: { type: [string, "null"] }
+    side_effects:
+      - "Executes declared project commands inside the workspace (none in --dry-run)."
+    evidence: [command]
+interfaces:
+  cli:
+    command: tools/verify
+    invocation: "tools/verify [--path DIR] [--config FILE] [--check ID]... [--kind KIND]... [--dry-run] [--timeout SECONDS] [--max-output-bytes BYTES] [--fail-fast] [--json] [--help] [--version]"
+    output: json
+requirements:
+  runtime: [{ name: python3, version: ">=3.10 (stdlib only)" }]
+  os: [linux, macos]
+  host_capabilities: [host.shell]
+  network: none
+  network_hosts: []
+  credentials: []
+permissions:
+  filesystem: { read: ["${workspace}/**"], write: [] }
+  process:
+    spawns: true
+    commands:
+      - "Declared argv commands from project.json (executed directly with shell=False, sanitized env, process-group timeout)"
+  network: { egress: none }
+  external_effects: []
+  max_risk: execute
+  requires_approval: []
+compatibility:
+  hosts: [any-with-python3]
+  os: [linux, macos]
+  tested_on:
+    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — see MISSION-003 report"
+  known_issues:
+    - "Does not provide OS-level sandboxing; relies on the host sandbox for OS isolation."
+limits:
+  timeout_default_s: 60
+  scope: "Workspace root only (realpath-verified); max timeout 600s; max output capture 1MiB per stream per check."
+errors:
+  - code: verify/CHECKS_FAILED
+    maps_to: EXECUTION_FAILED
+    description: One or more declared checks failed, timed out, or errored.
+  - code: verify/PATH_ESCAPE
+    maps_to: INVALID_INPUT
+    description: A configured config path, cwd, or relative command path resolves outside the workspace (including via symlinks).
+license:
+  spdx: MIT
+  origin: "https://github.com/gabielrtxofc-coder/Development-Harness-Template"
+owner: gabielrtxofc-coder
+docs: "tools/verify --help; harness/procedures/testing.md"
+examples:
+  - name: dry-run-repo
+    command: "tools/verify --path . --dry-run --json"
+    expects: "exit 0; envelope ok:true; data.status=dry_run; all checks status=not_run; meta.tool=verify"
+  - name: missing-config
+    command: "tools/verify --path <dir-without-project-json>"
+    expects: "exit 1; envelope ok:false; error.code=NOT_FOUND"
+  - name: run-repo-checks
+    command: "tools/verify --path . --json"
+    expects: "exit 0; envelope ok:true; data.status=passed; data.summary.failed=0"

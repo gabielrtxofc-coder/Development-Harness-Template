@@ -1,0 +1,819 @@
+#!/usr/bin/env python3
+"""verify — execute declared project verification checks with structured JSON output.
+
+Tool of the Development Harness Template.
+Contract (authoritative): harness/tools/verify.yaml (tool-contract/0.1).
+Procedure that consumes it: harness/procedures/testing.md.
+
+Conventions (inherited from TOOL_CONTRACTS.md):
+  stdout = single-line JSON result envelope only; diagnostics = stderr.
+  Exit codes:
+    0 = all selected checks passed (or --dry-run succeeded)
+    1 = verification failed (one or more checks failed/timed out/errored) or config not found
+    2 = usage error, invalid configuration, or security/path boundary violation
+
+Security boundaries:
+  - Enforces real per-check timeouts using dedicated process groups (SIGTERM -> SIGKILL).
+  - Resolves symlinks and blocks config, cwd, or relative command paths outside the workspace.
+  - Executes commands directly via argv (shell=False) — no shell interpretation.
+  - Caps captured stdout/stderr per check to prevent memory exhaustion.
+  - Strips sensitive environment variables from child processes and redacts common secret patterns.
+  - Does NOT provide OS-level sandboxing/containerization; host sandbox provides OS isolation.
+
+License: MIT — Copyright (c) 2026 Development Harness Template contributors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+VERSION = "0.1.0"
+TOOL_ID = "verify"
+OPERATION = "verify"
+
+DEFAULT_CONFIG_NAME = "project.json"
+DEFAULT_TIMEOUT_S = 60.0
+MAX_TIMEOUT_S = 600.0
+DEFAULT_MAX_OUTPUT_BYTES = 65536
+MAX_OUTPUT_BYTES_CAP = 1048576
+KILL_GRACE_S = 2.0
+
+VALID_KINDS = ("test", "build", "lint", "static", "custom")
+CHECK_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+# Environment variable names/patterns stripped from child processes.
+SENSITIVE_ENV_EXACT = {
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITLAB_TOKEN",
+    "NPM_TOKEN",
+    "PYPI_TOKEN",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_API_KEY",
+    "DATABASE_URL",
+    "PRIVATE_KEY",
+    "SSH_PRIVATE_KEY",
+}
+SENSITIVE_ENV_SUFFIXES = (
+    "_TOKEN",
+    "_SECRET",
+    "_PASSWORD",
+    "_PASSWD",
+    "_API_KEY",
+    "_APIKEY",
+    "_PRIVATE_KEY",
+    "_CREDENTIAL",
+    "_CREDENTIALS",
+    "_AUTH",
+)
+
+# Regex patterns redacted from captured stdout/stderr.
+SECRET_PATTERNS = [
+    re.compile(r"(gh[pousr]_[A-Za-z0-9_]{20,})"),
+    re.compile(r"(github_pat_[A-Za-z0-9_]{20,})"),
+    re.compile(r"(AKIA[0-9A-Z]{16})"),
+    re.compile(r"(sk-[A-Za-z0-9]{20,})"),
+    re.compile(r"(?i)(bearer\s+[A-Za-z0-9._\-]{20,})"),
+    re.compile(r"(?i)((?:api[_-]?key|token|secret|password)\s*[=:]\s*['\"]?[^\s'\",;]{8,})"),
+]
+
+
+def meta_obj(duration_ms: int) -> dict[str, Any]:
+    return {
+        "tool": TOOL_ID,
+        "version": VERSION,
+        "operation": OPERATION,
+        "duration_ms": duration_ms,
+    }
+
+
+def emit_envelope(envelope: dict[str, Any], exit_code: int) -> None:
+    sys.stdout.write(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    raise SystemExit(exit_code)
+
+
+def emit_error(
+    code: str,
+    message: str,
+    hint: str,
+    details: dict[str, Any],
+    duration_ms: int,
+    exit_code: int,
+    data: dict[str, Any] | None = None,
+    evidence: list[dict[str, Any]] | None = None,
+    warnings: list[str] | None = None,
+) -> None:
+    sys.stderr.write(f"verify: {message}\n")
+    emit_envelope(
+        {
+            "ok": False,
+            "data": data,
+            "error": {
+                "code": code,
+                "message": message,
+                "retryable": False,
+                "details": details,
+                "hint": hint,
+            },
+            "evidence": evidence or [],
+            "warnings": warnings or [],
+            "meta": meta_obj(duration_ms),
+        },
+        exit_code,
+    )
+
+
+def is_within_workspace(candidate: Path, workspace_real: Path) -> bool:
+    try:
+        resolved = candidate.resolve(strict=False)
+        common = os.path.commonpath([str(workspace_real), str(resolved)])
+        return common == str(workspace_real)
+    except (ValueError, OSError):
+        return False
+
+
+def sanitized_env() -> dict[str, str]:
+    clean: dict[str, str] = {}
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if ku in SENSITIVE_ENV_EXACT:
+            continue
+        if any(ku.endswith(suf) for suf in SENSITIVE_ENV_SUFFIXES):
+            continue
+        clean[k] = v
+    return clean
+
+
+def redact_secrets(text: str) -> str:
+    redacted = text
+    for pat in SECRET_PATTERNS:
+        redacted = pat.sub("[REDACTED]", redacted)
+    return redacted
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="tools/verify",
+        description="Execute declared project verification checks with structured JSON output.",
+        add_help=False,
+    )
+    parser.add_argument("--path", default=".", help="Workspace root directory (default: .)")
+    parser.add_argument("--config", default=None, help="Path to project.json (default: <path>/project.json)")
+    parser.add_argument("--check", action="append", default=[], dest="checks", help="Run only check(s) with this id (repeatable)")
+    parser.add_argument("--kind", action="append", default=[], dest="kinds", help="Run only checks of this kind (repeatable)")
+    parser.add_argument("--dry-run", action="store_true", help="Validate config and report planned checks without executing them")
+    parser.add_argument("--timeout", type=float, default=None, help="Override default timeout in seconds for all checks")
+    parser.add_argument("--max-output-bytes", type=int, default=DEFAULT_MAX_OUTPUT_BYTES, help=f"Max captured bytes per stream per check (default: {DEFAULT_MAX_OUTPUT_BYTES})")
+    parser.add_argument("--fail-fast", action="store_true", help="Stop running remaining checks after the first failure")
+    parser.add_argument("--json", action="store_true", help="Explicit no-op: stdout is always the JSON result envelope")
+    parser.add_argument("--help", action="store_true", help="Show help and exit")
+    parser.add_argument("--version", action="store_true", help="Show version and exit")
+
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        if exc.code != 0:
+            emit_error(
+                "INVALID_INPUT",
+                "invalid command-line arguments",
+                "Run tools/verify --help for accepted options.",
+                {"argv": argv},
+                0,
+                2,
+            )
+        raise
+
+    if args.help:
+        parser.print_help(sys.stdout)
+        raise SystemExit(0)
+    if args.version:
+        sys.stdout.write(f"{TOOL_ID} {VERSION}\n")
+        raise SystemExit(0)
+
+    if args.timeout is not None and (args.timeout <= 0 or args.timeout > MAX_TIMEOUT_S):
+        emit_error(
+            "INVALID_INPUT",
+            f"--timeout must be > 0 and <= {MAX_TIMEOUT_S}",
+            "Provide a positive timeout in seconds within the allowed range.",
+            {"timeout": args.timeout},
+            0,
+            2,
+        )
+    if args.max_output_bytes <= 0 or args.max_output_bytes > MAX_OUTPUT_BYTES_CAP:
+        emit_error(
+            "INVALID_INPUT",
+            f"--max-output-bytes must be > 0 and <= {MAX_OUTPUT_BYTES_CAP}",
+            "Provide a positive byte limit within the allowed range.",
+            {"max_output_bytes": args.max_output_bytes},
+            0,
+            2,
+        )
+    for k in args.kinds:
+        if k not in VALID_KINDS:
+            emit_error(
+                "INVALID_INPUT",
+                f"invalid --kind value: {k!r}",
+                f"Accepted kinds: {', '.join(VALID_KINDS)}.",
+                {"kind": k},
+                0,
+                2,
+            )
+    return args
+
+
+def load_and_validate_config(
+    workspace_real: Path, config_arg: str | None, timeout_override: float | None
+) -> tuple[str | None, Path, list[dict[str, Any]]]:
+    if config_arg is None:
+        config_path = workspace_real / DEFAULT_CONFIG_NAME
+    else:
+        raw_cfg = Path(config_arg)
+        config_path = raw_cfg if raw_cfg.is_absolute() else (workspace_real / raw_cfg)
+
+    if not is_within_workspace(config_path, workspace_real):
+        emit_error(
+            "verify/PATH_ESCAPE",
+            f"config path escapes workspace: {config_arg or DEFAULT_CONFIG_NAME}",
+            "Keep project.json inside the workspace directory (symlinks outside workspace are blocked).",
+            {"config": str(config_arg or DEFAULT_CONFIG_NAME)},
+            0,
+            2,
+        )
+
+    config_real = config_path.resolve(strict=False)
+    if not config_real.exists():
+        emit_error(
+            "NOT_FOUND",
+            f"configuration file not found: {config_path}",
+            "Create project.json in the workspace root or pass --config <path>.",
+            {"config": str(config_path)},
+            0,
+            1,
+        )
+    if not config_real.is_file():
+        emit_error(
+            "INVALID_INPUT",
+            f"configuration path is not a regular file: {config_path}",
+            "Point --config to a valid JSON file.",
+            {"config": str(config_path)},
+            0,
+            2,
+        )
+
+    try:
+        raw_data = json.loads(config_real.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        emit_error(
+            "INVALID_INPUT",
+            f"failed to parse configuration JSON: {exc}",
+            "Fix JSON syntax errors in project.json.",
+            {"config": str(config_path)},
+            0,
+            2,
+        )
+
+    if not isinstance(raw_data, dict):
+        emit_error(
+            "INVALID_INPUT",
+            "configuration root must be a JSON object",
+            "Define a JSON object with a 'checks' array in project.json.",
+            {"config": str(config_path)},
+            0,
+            2,
+        )
+
+    project_name = raw_data.get("name")
+    if project_name is not None and not isinstance(project_name, str):
+        emit_error(
+            "INVALID_INPUT",
+            "'name' in project.json must be a string",
+            "Set 'name' to a string or omit it.",
+            {"field": "name"},
+            0,
+            2,
+        )
+
+    checks_raw = raw_data.get("checks")
+    if not isinstance(checks_raw, list) or len(checks_raw) == 0:
+        emit_error(
+            "INVALID_INPUT",
+            "'checks' in project.json must be a non-empty array",
+            "Declare at least one check object in 'checks'.",
+            {"field": "checks"},
+            0,
+            2,
+        )
+
+    validated: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(checks_raw):
+        if not isinstance(item, dict):
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}] must be an object",
+                "Each entry in 'checks' must be a JSON object.",
+                {"index": idx},
+                0,
+                2,
+            )
+
+        cid = item.get("id")
+        if not isinstance(cid, str) or not CHECK_ID_RE.match(cid):
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].id must be a non-empty string matching [A-Za-z0-9._-]+",
+                "Use a simple alphanumeric identifier for each check.",
+                {"index": idx, "id": cid},
+                0,
+                2,
+            )
+        if cid in seen_ids:
+            emit_error(
+                "INVALID_INPUT",
+                f"duplicate check id: {cid!r}",
+                "Ensure every check in project.json has a unique 'id'.",
+                {"id": cid},
+                0,
+                2,
+            )
+        seen_ids.add(cid)
+
+        kind = item.get("kind", "custom")
+        if not isinstance(kind, str) or kind not in VALID_KINDS:
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].kind invalid: {kind!r}",
+                f"Accepted kinds: {', '.join(VALID_KINDS)}.",
+                {"id": cid, "kind": kind},
+                0,
+                2,
+            )
+
+        cmd = item.get("command")
+        if (
+            not isinstance(cmd, list)
+            or len(cmd) == 0
+            or not all(isinstance(part, str) and len(part) > 0 for part in cmd)
+        ):
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].command must be a non-empty array of non-empty strings",
+                "Provide structured argv, e.g. [\"pytest\", \"-q\"] (no shell strings).",
+                {"id": cid},
+                0,
+                2,
+            )
+
+        cwd_rel = item.get("cwd", ".")
+        if not isinstance(cwd_rel, str) or len(cwd_rel) == 0:
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].cwd must be a non-empty string",
+                "Use a relative path inside the workspace, e.g. '.'.",
+                {"id": cid},
+                0,
+                2,
+            )
+        if os.path.isabs(cwd_rel):
+            emit_error(
+                "verify/PATH_ESCAPE",
+                f"checks[{idx}].cwd must be relative to the workspace: {cwd_rel!r}",
+                "Use a relative path inside the workspace.",
+                {"id": cid, "cwd": cwd_rel},
+                0,
+                2,
+            )
+
+        cwd_candidate = workspace_real / cwd_rel
+        if not is_within_workspace(cwd_candidate, workspace_real):
+            emit_error(
+                "verify/PATH_ESCAPE",
+                f"checks[{idx}].cwd escapes workspace: {cwd_rel!r}",
+                "Working directories and symlinks must resolve inside the workspace root.",
+                {"id": cid, "cwd": cwd_rel},
+                0,
+                2,
+            )
+        cwd_real = cwd_candidate.resolve(strict=False)
+        if not cwd_real.exists() or not cwd_real.is_dir():
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].cwd does not exist or is not a directory: {cwd_rel!r}",
+                "Ensure the configured cwd directory exists inside the workspace.",
+                {"id": cid, "cwd": cwd_rel},
+                0,
+                2,
+            )
+
+        # If command[0] is a relative path (contains '/' and not absolute), ensure it resolves inside workspace.
+        exe = cmd[0]
+        if "/" in exe and not os.path.isabs(exe):
+            exe_candidate = cwd_real / exe
+            if not is_within_workspace(exe_candidate, workspace_real):
+                emit_error(
+                    "verify/PATH_ESCAPE",
+                    f"checks[{idx}].command[0] escapes workspace: {exe!r}",
+                    "Relative command paths and symlinks must resolve inside the workspace root.",
+                    {"id": cid, "command": exe},
+                    0,
+                    2,
+                )
+
+        raw_timeout = item.get("timeout_s", DEFAULT_TIMEOUT_S)
+        if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].timeout_s must be a positive number",
+                "Set timeout_s to a positive number of seconds.",
+                {"id": cid},
+                0,
+                2,
+            )
+        eff_timeout = float(timeout_override if timeout_override is not None else raw_timeout)
+        if eff_timeout <= 0 or eff_timeout > MAX_TIMEOUT_S:
+            emit_error(
+                "INVALID_INPUT",
+                f"checks[{idx}].timeout_s out of range (0, {MAX_TIMEOUT_S}]: {eff_timeout}",
+                "Keep timeout_s within the allowed range.",
+                {"id": cid, "timeout_s": eff_timeout},
+                0,
+                2,
+            )
+
+        validated.append(
+            {
+                "id": cid,
+                "kind": kind,
+                "command": cmd,
+                "cwd": cwd_rel,
+                "cwd_real": cwd_real,
+                "timeout_s": eff_timeout,
+            }
+        )
+
+    return project_name, config_real, validated
+
+
+def run_check(check: dict[str, Any], max_output_bytes: int, env: dict[str, str]) -> dict[str, Any]:
+    cid = check["id"]
+    cmd = check["command"]
+    cwd_real = check["cwd_real"]
+    timeout_s = check["timeout_s"]
+
+    t0 = time.monotonic()
+    stdout_buf = bytearray()
+    stderr_buf = bytearray()
+    stdout_trunc = False
+    stderr_trunc = False
+
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd_real),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            shell=False,
+            start_new_session=True,
+        )
+    except FileNotFoundError:
+        dur = int((time.monotonic() - t0) * 1000)
+        return {
+            "id": cid,
+            "kind": check["kind"],
+            "status": "error",
+            "exit_code": None,
+            "duration_ms": dur,
+            "command": cmd,
+            "cwd": check["cwd"],
+            "stdout": "",
+            "stderr": "",
+            "truncated": False,
+            "reason": f"command not found: {cmd[0]}",
+        }
+    except PermissionError:
+        dur = int((time.monotonic() - t0) * 1000)
+        return {
+            "id": cid,
+            "kind": check["kind"],
+            "status": "error",
+            "exit_code": None,
+            "duration_ms": dur,
+            "command": cmd,
+            "cwd": check["cwd"],
+            "stdout": "",
+            "stderr": "",
+            "truncated": False,
+            "reason": f"permission denied executing: {cmd[0]}",
+        }
+    except OSError as exc:
+        dur = int((time.monotonic() - t0) * 1000)
+        return {
+            "id": cid,
+            "kind": check["kind"],
+            "status": "error",
+            "exit_code": None,
+            "duration_ms": dur,
+            "command": cmd,
+            "cwd": check["cwd"],
+            "stdout": "",
+            "stderr": "",
+            "truncated": False,
+            "reason": f"os error: {exc}",
+        }
+
+    sel = selectors.DefaultSelector()
+    assert proc.stdout is not None and proc.stderr is not None
+    os.set_blocking(proc.stdout.fileno(), False)
+    os.set_blocking(proc.stderr.fileno(), False)
+    sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
+    sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
+
+    timed_out = False
+    deadline = t0 + timeout_s
+
+    try:
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            events = sel.select(timeout=min(remaining, 0.1))
+            for key, _ in events:
+                stream = key.fileobj
+                tag = key.data
+                try:
+                    chunk = os.read(stream.fileno(), 4096)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    sel.unregister(stream)
+                    continue
+                if tag == "stdout":
+                    if len(stdout_buf) < max_output_bytes:
+                        take = max_output_bytes - len(stdout_buf)
+                        stdout_buf.extend(chunk[:take])
+                        if len(chunk) > take:
+                            stdout_trunc = True
+                    else:
+                        stdout_trunc = True
+                else:
+                    if len(stderr_buf) < max_output_bytes:
+                        take = max_output_bytes - len(stderr_buf)
+                        stderr_buf.extend(chunk[:take])
+                        if len(chunk) > take:
+                            stderr_trunc = True
+                    else:
+                        stderr_trunc = True
+
+        if timed_out:
+            # Terminate the entire process group (children included).
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=KILL_GRACE_S)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
+        else:
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    proc.wait(timeout=KILL_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=2.0)
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+
+    dur = int((time.monotonic() - t0) * 1000)
+    stdout_text = redact_secrets(stdout_buf.decode("utf-8", errors="replace"))
+    stderr_text = redact_secrets(stderr_buf.decode("utf-8", errors="replace"))
+    truncated = stdout_trunc or stderr_trunc
+
+    if timed_out:
+        status = "timed_out"
+        exit_code = None
+        reason = f"timed out after {timeout_s:g}s (process group terminated)"
+    elif proc.returncode == 0:
+        status = "passed"
+        exit_code = 0
+        reason = None
+    else:
+        status = "failed"
+        exit_code = proc.returncode
+        reason = f"exited with code {proc.returncode}"
+
+    return {
+        "id": cid,
+        "kind": check["kind"],
+        "status": status,
+        "exit_code": exit_code,
+        "duration_ms": dur,
+        "command": cmd,
+        "cwd": check["cwd"],
+        "stdout": stdout_text,
+        "stderr": stderr_text,
+        "truncated": truncated,
+        "reason": reason,
+    }
+
+
+def main(argv: list[str]) -> None:
+    t_start = time.monotonic()
+    args = parse_args(argv)
+
+    workspace_path = Path(args.path)
+    if not workspace_path.exists():
+        emit_error(
+            "NOT_FOUND",
+            f"workspace path does not exist: {args.path}",
+            "Pass an existing directory with --path.",
+            {"path": args.path},
+            0,
+            1,
+        )
+    if not workspace_path.is_dir():
+        emit_error(
+            "INVALID_INPUT",
+            f"workspace path is not a directory: {args.path}",
+            "Pass a directory path with --path.",
+            {"path": args.path},
+            0,
+            2,
+        )
+    workspace_real = workspace_path.resolve(strict=True)
+
+    project_name, config_real, all_checks = load_and_validate_config(
+        workspace_real, args.config, args.timeout
+    )
+
+    # Filter checks by --check and --kind.
+    known_ids = {c["id"] for c in all_checks}
+    for req_id in args.checks:
+        if req_id not in known_ids:
+            emit_error(
+                "INVALID_INPUT",
+                f"unknown check id requested: {req_id!r}",
+                f"Available check ids: {', '.join(c['id'] for c in all_checks)}.",
+                {"check": req_id},
+                int((time.monotonic() - t_start) * 1000),
+                2,
+            )
+
+    selected = all_checks
+    if args.checks:
+        wanted_ids = set(args.checks)
+        selected = [c for c in selected if c["id"] in wanted_ids]
+    if args.kinds:
+        wanted_kinds = set(args.kinds)
+        selected = [c for c in selected if c["kind"] in wanted_kinds]
+
+    sys.stderr.write(
+        f"verify {VERSION} - workspace: {args.path} - config: {config_real.name} - selected: {len(selected)} check(s)\n"
+    )
+
+    results: list[dict[str, Any]] = []
+    env = sanitized_env()
+    failed_any = False
+
+    for check in selected:
+        if args.dry_run:
+            res = {
+                "id": check["id"],
+                "kind": check["kind"],
+                "status": "not_run",
+                "exit_code": None,
+                "duration_ms": 0,
+                "command": check["command"],
+                "cwd": check["cwd"],
+                "stdout": "",
+                "stderr": "",
+                "truncated": False,
+                "reason": "dry-run",
+            }
+            sys.stderr.write(f"[DRY-RUN] {check['id']} ({check['kind']}): {' '.join(check['command'])}\n")
+            results.append(res)
+            continue
+
+        if args.fail_fast and failed_any:
+            res = {
+                "id": check["id"],
+                "kind": check["kind"],
+                "status": "not_run",
+                "exit_code": None,
+                "duration_ms": 0,
+                "command": check["command"],
+                "cwd": check["cwd"],
+                "stdout": "",
+                "stderr": "",
+                "truncated": False,
+                "reason": "skipped due to --fail-fast",
+            }
+            sys.stderr.write(f"[SKIP] {check['id']} - skipped due to --fail-fast\n")
+            results.append(res)
+            continue
+
+        res = run_check(check, args.max_output_bytes, env)
+        tag = res["status"].upper()
+        sys.stderr.write(f"[{tag}] {res['id']} ({res['duration_ms']}ms)\n")
+        if res["status"] in ("failed", "timed_out", "error"):
+            failed_any = True
+        results.append(res)
+
+    summary = {
+        "total": len(results),
+        "passed": sum(1 for r in results if r["status"] == "passed"),
+        "failed": sum(1 for r in results if r["status"] == "failed"),
+        "timed_out": sum(1 for r in results if r["status"] == "timed_out"),
+        "error": sum(1 for r in results if r["status"] == "error"),
+        "not_run": sum(1 for r in results if r["status"] == "not_run"),
+    }
+
+    overall_status = "dry_run" if args.dry_run else ("passed" if not failed_any else "failed")
+    duration_ms = int((time.monotonic() - t_start) * 1000)
+
+    data = {
+        "status": overall_status,
+        "dry_run": args.dry_run,
+        "project": project_name,
+        "workspace": args.path,
+        "config": str(config_real.relative_to(workspace_real)),
+        "summary": summary,
+        "checks": results,
+    }
+
+    ev_ref = f"tools/verify --path {args.path}" + (" --dry-run" if args.dry_run else "")
+    ev_summary = (
+        f"verify {overall_status}: {summary['passed']} passed, {summary['failed']} failed, "
+        f"{summary['timed_out']} timed_out, {summary['error']} error, {summary['not_run']} not_run"
+    )
+    evidence = [{"type": "command", "summary": ev_summary, "ref": ev_ref}]
+
+    sys.stderr.write(f"verdict: {overall_status.upper()} ({ev_summary})\n")
+
+    if failed_any:
+        failed_ids = [r["id"] for r in results if r["status"] in ("failed", "timed_out", "error")]
+        timed_out_ids = [r["id"] for r in results if r["status"] == "timed_out"]
+        emit_error(
+            "verify/CHECKS_FAILED",
+            f"verification failed: {len(failed_ids)} check(s) did not pass",
+            "Inspect data.checks for failing check output, exit codes, or timeouts.",
+            {"failed_checks": failed_ids, "timed_out_checks": timed_out_ids},
+            duration_ms,
+            1,
+            data=data,
+            evidence=evidence,
+        )
+
+    emit_envelope(
+        {
+            "ok": True,
+            "data": data,
+            "error": None,
+            "evidence": evidence,
+            "warnings": [],
+            "meta": meta_obj(duration_ms),
+        },
+        0,
+    )
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -11,6 +11,7 @@
 |---|---|---|
 | 2026-12-04 | MISSION-001 | D-001 to D-005 created and accepted |
 | 2026-12-04 | MISSION-002 | D-006 created and accepted |
+| 2026-12-04 | MISSION-003 | D-007 created and accepted |
 
 ## Index
 
@@ -22,6 +23,7 @@
 | D-004 | Mission records and reports follow the inherited Core convention (`harness/missions/`, `harness/reports/`) | Accepted |
 | D-005 | The foundation creates no `harness/procedures/`, `harness/tools/` or `harness/policies/` directories | Accepted |
 | D-006 | First automated tool: `env-check` (read-only readiness checker), POSIX sh, code in `tools/`, contract in `harness/tools/`; first procedures: `verify-environment`, `prepare-environment` | Accepted |
+| D-007 | Phase 2 initial capabilities: `verify` executable tool (Python 3 stdlib, `project.json` config, CLI/JSON) + operational procedures (`testing`, `debugging`, `code-review`, `investigation`) | Accepted |
 
 ---
 
@@ -74,3 +76,11 @@
 - **Justification:** `read` risk only (no writes, no network, no credentials), any POSIX shell host, no install step; a tool contract turns a one-off script into an auditable capability (declared permissions, closed error codes, evidence types); the verify procedure consumes the contract's envelope semantics, so tool, contract and procedure cannot drift apart silently — the test suite (examples are tests) pins them together.
 - **Alternatives:** Python implementation (rejected: adds a runtime dependency where a POSIX shell exists everywhere the harness operates); `kind: integration` contract describing ad-hoc shell commands (rejected: not deterministic, not testable as a unit, no envelope semantics); procedures without any tool (rejected: verification would rest on the agent's assertion, against the inherited "verify the world" rule).
 - **Consequences:** future tools follow the same shape (contract + code + tests, `tools/` for code); `tested_on` records only real verifications; the tool complements the Host Capability Check (Core CAPABILITIES.md §2) and must never replace it; any future operation of a tool above `read` risk requires hardening of the tool itself plus a contract update (SemVer per TOOL_CONTRACTS §8).
+
+### D-007 — Phase 2 initial engineering & quality capabilities (`verify` + 4 operational procedures)
+- **Status:** Accepted (MISSION-003).
+- **Context:** Phase 2 requires objective project verification plus operational capabilities for testing, debugging, code review, and investigation, without building a custom runtime, orchestrator, or redundant standalone executables.
+- **Decision:** (a) implement **`verify`** at `tools/verify` (Python 3 stdlib only, zero third-party dependencies) with its Tool Contract at `harness/tools/verify.yaml` and automated test suite at `tools/verify.test.py`, configured via minimal `project.json` (`name`, `checks[{id, kind, command, cwd, timeout_s}]`); (b) implement **Testing**, **Debugging**, **Code Review**, and **Investigation** as operational procedures in `harness/procedures/` (`testing.md`, `debugging.md`, `code-review.md`, `investigation.md`) leveraging the host environment, `tools/env-check.sh`, and `tools/verify`.
+- **Justification:** Python 3 stdlib provides reliable JSON parsing, direct `argv` execution (`shell=False`), dedicated process-group timeout termination (`start_new_session=True`, `SIGTERM` -> `SIGKILL`), `realpath`-based workspace/symlink boundary checks, bounded non-blocking stream reading, and env/output secret redaction — all without external dependencies. Keeping the four engineering workflows as operational procedures avoids redundant wrapper binaries while giving agents concrete, verifiable playbooks.
+- **Alternatives:** POSIX sh for `verify` (rejected: fragile JSON parsing and process-group timeout/kill handling); 5 separate executables (rejected: unnecessary wrappers around host shell/git/file tools).
+- **Consequences:** `tools/verify` is `risk: execute` and explicitly documents that it does not provide OS-level sandboxing (relying on the host sandbox). This repository includes its own `project.json` so `tools/verify --path .` runs both `tools/env-check.test.sh` and `tools/verify.test.py`.

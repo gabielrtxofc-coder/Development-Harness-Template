@@ -64,11 +64,11 @@ Capabilities are incorporated **without restructuring**, following HARNESS_STAND
 
 | Capability | Where it lives | Status |
 |---|---|---|
-| Engineering procedures | `harness/procedures/<id>.md` | **Started (MISSION-002):** `prepare-environment`, `verify-environment` |
-| Engineering tools or validators beyond the host | `harness/tools/<id>.yaml` + code location of the harness's choice | **Started (MISSION-002):** `env-check` (code at `tools/env-check.sh`, tests at `tools/env-check.test.sh`) |
+| Engineering procedures | `harness/procedures/<id>.md` | **Active (MISSION-002, MISSION-003):** `prepare-environment`, `verify-environment`, `investigation`, `testing`, `debugging`, `code-review` |
+| Engineering tools or validators beyond the host | `harness/tools/<id>.yaml` + code location of the harness's choice | **Active (MISSION-002, MISSION-003):** `env-check` (`tools/env-check.sh`), `verify` (`tools/verify`, configured via `project.json`) |
 | Rules too long for the entry point | `harness/policies/`, `harness/instructions/` | Not needed yet — `AGENTS.md` is still short |
 | Adapted mission/report templates | `harness/templates/` | Not needed yet — Core templates used as-is |
-| Next missions and reports | `harness/missions/`, `harness/reports/` | Active (MISSION-001, MISSION-002) |
+| Next missions and reports | `harness/missions/`, `harness/reports/` | Active (MISSION-001, MISSION-002, MISSION-003) |
 
 Rules for every extension: it must harden or specialize, never loosen; it must be recorded (decision in [DECISIONS.md](DECISIONS.md) when architectural, report otherwise); it must not duplicate inherited Core content — reference the pinned Core instead. This harness's own version follows SemVer (`0.x` while the foundation matures; D-002 pins the Core's `0.1.0` foundation).
 

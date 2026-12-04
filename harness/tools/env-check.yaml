@@ -80,7 +80,10 @@ interfaces:
     invocation: "tools/env-check.sh [--path DIR] [--require-tool NAME]... [--fail-on-unready] [--json] [--help] [--version]"
     output: json
 requirements:
-  runtime: [{ name: sh, version: "any POSIX shell" }]
+  runtime:
+    - { name: sh, version: "any POSIX shell" }
+    - { name: sed, version: "any POSIX sed" }
+    - { name: date, version: "any POSIX date supporting +%s" }
   os: [linux, macos]
   host_capabilities: [host.shell]
   network: none
@@ -91,9 +94,10 @@ permissions:
   process:
     spawns: true
     commands:
-      - "git -C <target> rev-parse --is-inside-work-tree (work-tree detection)"
+      - "git -C <target> rev-parse --is-inside-work-tree (work-tree detection; wrapped with timeout 30 when available)"
       - "sed (JSON string escaping)"
       - "date +%s (duration timing)"
+      - "timeout (optional, enforces 30s subprocess timeout when available)"
   network: { egress: none }
   external_effects: []
   max_risk: read
@@ -102,7 +106,7 @@ compatibility:
   hosts: [any-with-shell]
   os: [linux, macos]
   tested_on:
-    - "linux (Debian bookworm; git 2.39.5, python 3.11.2, node v22.22.3, /bin/sh dash): tools/env-check.test.sh — 50/50 test groups passed on 2026-12-04 (MISSION-002)"
+    - "linux (Debian bookworm; git 2.39.5, python 3.11.2, node v22.22.3, /bin/sh dash): tools/env-check.test.sh — 17 test groups (53 assertions) passed on 2026-12-04 (MISSION-003)"
   known_issues: []
 limits:
   timeout_default_s: 30
