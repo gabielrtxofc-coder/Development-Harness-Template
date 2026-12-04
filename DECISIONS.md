@@ -10,6 +10,7 @@
 | Date | Mission | Change |
 |---|---|---|
 | 2026-12-04 | MISSION-001 | D-001 to D-005 created and accepted |
+| 2026-12-04 | MISSION-002 | D-006 created and accepted |
 
 ## Index
 
@@ -20,6 +21,7 @@
 | D-003 | Documentation language of this repository: English | Accepted |
 | D-004 | Mission records and reports follow the inherited Core convention (`harness/missions/`, `harness/reports/`) | Accepted |
 | D-005 | The foundation creates no `harness/procedures/`, `harness/tools/` or `harness/policies/` directories | Accepted |
+| D-006 | First automated tool: `env-check` (read-only readiness checker), POSIX sh, code in `tools/`, contract in `harness/tools/`; first procedures: `verify-environment`, `prepare-environment` | Accepted |
 
 ---
 
@@ -64,3 +66,11 @@
 - **Justification:** the foundation must be minimal and coherent; each future component must earn its place with demonstrated need.
 - **Alternatives:** pre-creating empty directories with placeholder files (rejected: speculative infrastructure; empty directories are not even trackable by git without placeholder files).
 - **Consequences:** the entry point and ARCHITECTURE.md document where these components will live and under which rules they will be added, so future missions add them without restructuring.
+
+### D-006 — First automated tool `env-check` and the environment procedures
+- **Status:** Accepted (MISSION-002).
+- **Context:** MISSION-001 established that `harness/procedures/`, `harness/tools/` and tool code locations would be created only on demonstrated need (D-005). MISSION-002 demonstrated that need: environment readiness is the first recurring, evidence-dependent engineering operation of the harness, and procedures alone cannot produce reproducible, machine-readable evidence. The host-first check (Core D-004) showed the host offers shell/file/git but nothing project-aware for readiness assessment.
+- **Decision:** (a) the first own tool is **`env-check`** — a read-only, deterministic, dependency-light assessment of whether a repository/host environment is ready for engineering work — implemented in **POSIX sh** at `tools/env-check.sh`, with its Tool Contract at `harness/tools/env-check.yaml` and its test suite at `tools/env-check.test.sh`; (b) the first procedures are `harness/procedures/verify-environment.md` (invokes and interprets the tool) and `harness/procedures/prepare-environment.md` (resolves failed checks within permissions, re-verifies, escalates); (c) the code/contract split is the standing convention of this repository: contracts in `harness/tools/`, the code they point to in `tools/`.
+- **Justification:** `read` risk only (no writes, no network, no credentials), any POSIX shell host, no install step; a tool contract turns a one-off script into an auditable capability (declared permissions, closed error codes, evidence types); the verify procedure consumes the contract's envelope semantics, so tool, contract and procedure cannot drift apart silently — the test suite (examples are tests) pins them together.
+- **Alternatives:** Python implementation (rejected: adds a runtime dependency where a POSIX shell exists everywhere the harness operates); `kind: integration` contract describing ad-hoc shell commands (rejected: not deterministic, not testable as a unit, no envelope semantics); procedures without any tool (rejected: verification would rest on the agent's assertion, against the inherited "verify the world" rule).
+- **Consequences:** future tools follow the same shape (contract + code + tests, `tools/` for code); `tested_on` records only real verifications; the tool complements the Host Capability Check (Core CAPABILITIES.md §2) and must never replace it; any future operation of a tool above `read` risk requires hardening of the tool itself plus a contract update (SemVer per TOOL_CONTRACTS §8).
