@@ -100,7 +100,7 @@ A short documentation-correction mission, issued by the owner in chat on 2026-12
 
 **Verification performed after the corrections:** link integrity across all repository Markdown (all local links resolve; counts in the commit's verification), YAML front matter still parses, residual-phrase grep confirms no remaining "50/50 test groups" or "none yet" claims, and no code/tool/contract/test file was touched (`git diff --name-only` limited to the four documentation files above).
 
-**Commit:** the dedicated documentation commit introducing this addendum (discoverable via `git log`; a commit cannot record its own SHA). Pushed to the session branch; no PR, no merge, per the mission instructions.
+**Commit:** the dedicated documentation commit `8403030315d08632d48673206145418cf02c7ea5` ("docs: correct documentation inconsistencies from MISSION-001/002"; 4 files, +24/−7). Pushed to the session branch; no PR, no merge, per the correction mission's instructions. *Update 2026-12-04: integrated into `main` by owner authorization via [PR #5](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/5) — merge commit `3d08bdfcccf4857f2b8787dca2af7c772291e2ce` (merge commit method, no squash; source branch preserved).*
 
 ## Publication record
 
