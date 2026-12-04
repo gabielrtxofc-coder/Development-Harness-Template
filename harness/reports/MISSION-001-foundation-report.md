@@ -87,20 +87,20 @@ All recorded in [DECISIONS.md](../../DECISIONS.md); summary:
 
 ## Continuity state
 
-- **Where it stopped:** foundation complete and published on the session branch; mission state `accepted`.
+- **Where it stopped:** foundation complete, committed and pushed on the session branch; mission state `accepted`. Foundation commit: `c447e3e9d30b30f350ddd8fa9383510252b7299d` (Publication record below).
 - **Pending:** owner review of this branch (work is not merged; no Pull Request was opened, per the mission). Owner decisions on ARCHITECTURE.md §11 open questions (Q-1 Core tag, Q-2 consumption model, Q-3 license, Q-4 next capability).
 - **Not integrated:** the session branch `arena/4a404c08-development-harness-template` is not merged into `main` (merge is the owner's decision); nothing else unintegrated.
 - **How to resume:** start at `AGENTS.md` → `ARCHITECTURE.md` → `DECISIONS.md` → this report → `git log`. Then take the next mission (recommendation below).
 
 ## Publication record
 
-Filled by the registration commit that immediately follows the foundation commit (two-commit pattern; Core MISSION-006):
-
 | Item | Value |
 |---|---|
-| Foundation commit | `<to-be-recorded>` |
+| Foundation commit | `c447e3e9d30b30f350ddd8fa9383510252b7299d` — "feat: establish development harness foundation" (7 files, 550 insertions) |
 | Branch | `arena/4a404c08-development-harness-template` |
 | Remote | `https://github.com/gabielrtxofc-coder/Development-Harness-Template.git` |
+| Push verification | `command`: `git ls-remote origin` returned exactly the foundation commit SHA for the branch before this registration commit was created |
+| Registration commit | This commit: records the foundation SHA and push state in this report only — no standards, schemas or templates altered (pattern from Core MISSION-006, "Registro de publicação em dois commits") |
 | Pull Request / tag | None (mission prohibits PRs; no tags in this repository) |
 
 ## Open questions and next steps
