@@ -91,8 +91,9 @@ Filled by the registration commit that immediately follows the implementation co
 
 | Item | Value |
 |---|---|
-| Implementation commit | `<to-be-recorded>` |
+| Implementation commit | `7ef8c0cea7d142f2077f9938189dd982e4a9d6d4` — "feat: add engineering procedures and env-check tool (MISSION-002)" (11 files, 1107 insertions) |
 | Branch | `arena/4a404c08-development-harness-template` |
 | Remote | `https://github.com/gabielrtxofc-coder/Development-Harness-Template.git` |
-| Push verification | `command`: `git ls-remote origin` equality with the branch head before the registration commit |
+| Push verification | `command`: `git ls-remote origin` returned exactly the implementation commit SHA for the branch before this registration commit was created |
+| Registration commit | This commit: records the implementation SHA and push state in this report only (pattern from Core MISSION-006). It is itself recorded by being pushed; its own SHA is discoverable via `git log` |
 | Pull Request / merge | None (mission prohibits both) |
