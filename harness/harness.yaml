@@ -1,0 +1,22 @@
+# Manifest of the Development Harness Template (harness-standard/0.1).
+# Created from Harness Core templates/harness/harness.yaml (Core D-034; HARNESS_STANDARD.md, section 5).
+# It identifies this Harness and its origin. It does not list procedures, tools or rules:
+# those live in the files they belong to (HARNESS_STANDARD.md, section 5).
+# Schema: schemas/harness.schema.json in the parent repository at the ref pinned below.
+# Validation: see ARCHITECTURE.md, section 9.
+
+standard: harness-standard/0.1
+id: development-harness-template
+name: Development Harness Template
+kind: functional
+version: 0.1.0
+summary: Functional Harness that specializes Harness Core for autonomous software development, serving as the base environment for future project harnesses.
+entrypoint: AGENTS.md
+extends:
+  id: harness-core
+  source: https://github.com/gabielrtxofc-coder/Harness-Core
+  # Pinned to the published Core foundation commit (no tag exists yet; Core MISSION-006,
+  # "Registro de publicação"). Moving this ref is a deliberate, recorded decision (DECISIONS.md, D-002).
+  ref: f734ee80dbc5b07210ff17324132cc060c67124f
+  standards: [harness-standard/0.1, mission-standard/0.2, tool-contract/0.1]
+owner: gabielrtxofc-coder
