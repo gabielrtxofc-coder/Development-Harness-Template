@@ -68,14 +68,14 @@ Evolve the Development Harness Template from its initial architectural foundatio
 - [x] AC-6 — Practical verification procedure exists. **Evidence:** harness/procedures/verify-environment.md (envelope interpretation table, scripted mode, host check complement).
 - [x] AC-7 — Procedures distinguish success, failure, and human-intervention conditions. **Evidence:** interpretation tables and escalation classifications in both procedures.
 - [x] AC-8 — Procedures discoverable from the entry point. **Evidence:** AGENTS.md Procedures section updated.
-- [x] AC-9 — Automated tool implemented. **Evidence:** tools/env-check.sh (50/50 test groups pass).
+- [x] AC-9 — Automated tool implemented. **Evidence:** tools/env-check.sh (test suite: 17 test groups, 50 assertions pass).
 - [x] AC-10 — Tool Contract documents inputs, outputs, behavior, failure conditions, requirements. **Evidence:** harness/tools/env-check.yaml, schema-validated against the pinned Core schema.
 - [x] AC-11 — Implementation behaves consistently with the contract. **Evidence:** contract examples executed as tests (T14 group); envelope/exit-code semantics asserted.
 - [x] AC-12 — Tool executable in the actual environment. **Evidence:** runs on this repository (READY verdict) and fixtures; POSIX sh only.
 - [x] AC-13 — No secrets exposure or unauthorized side effects. **Evidence:** read-only operations (`risk: read`, no writes, no network); permissions declared and enforced by design; no credentials touched.
 - [x] AC-14 — Procedure invokes the tool; integration exercised. **Evidence:** verify-environment step 1/2 invoke and interpret it; executed in practice on this repository and fixtures.
 - [x] AC-15 — Success verified; negative/invalid-input behavior tested. **Evidence:** T03–T07 (invalid input), T04 (NOT_FOUND), T10–T11 (not-ready + PRECONDITION_FAILED), T13 (missing required tool).
-- [x] AC-16 — Automated tests validate the implementation. **Evidence:** `tools/env-check.test.sh` — 50/50.
+- [x] AC-16 — Automated tests validate the implementation. **Evidence:** `tools/env-check.test.sh` — 17 test groups, 50 assertions.
 - [x] AC-17 — Verification results and limitations documented. **Evidence:** the mission report.
 - [x] AC-18 — Documentation and navigation updated. **Evidence:** AGENTS.md, ARCHITECTURE.md (§3–§5, §8–§9, §11), DECISIONS.md (D-006), README.md.
 - [x] AC-19 — Persistent mission report with evidence and references. **Evidence:** harness/reports/MISSION-002-engineering-tooling-report.md.

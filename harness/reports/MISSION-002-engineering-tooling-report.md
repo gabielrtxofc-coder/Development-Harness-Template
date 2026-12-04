@@ -4,7 +4,7 @@
 
 ## Summary
 
-The Development Harness Template now has its first operational engineering cycle. Two practical procedures ([verify-environment](../procedures/verify-environment.md), [prepare-environment](../procedures/prepare-environment.md)) and the first automated tool with an explicit Tool Contract (`env-check` — [harness/tools/env-check.yaml](../tools/env-check.yaml), implemented at [tools/env-check.sh](../../tools/env-check.sh)) let an agent assess whether a repository/environment is ready for engineering work, act on the failed checks within permissions, and preserve machine-readable evidence. The procedure–contract–tool triangle is pinned together by a 50/50 test suite that also executes the contract's examples. All acceptance criteria are met; no rejection criterion occurred.
+The Development Harness Template now has its first operational engineering cycle. Two practical procedures ([verify-environment](../procedures/verify-environment.md), [prepare-environment](../procedures/prepare-environment.md)) and the first automated tool with an explicit Tool Contract (`env-check` — [harness/tools/env-check.yaml](../tools/env-check.yaml), implemented at [tools/env-check.sh](../../tools/env-check.sh)) let an agent assess whether a repository/environment is ready for engineering work, act on the failed checks within permissions, and preserve machine-readable evidence. The procedure–contract–tool triangle is pinned together by a test suite of 17 test groups and 50 assertions that also executes the contract's examples. All acceptance criteria are met; no rejection criterion occurred.
 
 ## Delivered capabilities
 
@@ -84,6 +84,23 @@ Mission-specific (§12): none — procedures are actionable (tables of concrete 
 - **Pending:** owner decision on the next capability (ARCHITECTURE.md §11, Q-4 revised text).
 - **Not integrated:** ~~this branch's new commits are not merged into `main`~~ — resolved: merged via PR #3 on 2026-12-04 (merge commit `af06b4e`); nothing else unintegrated.
 - **How to resume:** start at `AGENTS.md` → [verify-environment](../procedures/verify-environment.md) to establish readiness → `ARCHITECTURE.md`/`DECISIONS.md` → this report → `git log`. The next mission can consume the procedures/tool immediately.
+
+## Documentation correction addendum (2026-12-04)
+
+A short documentation-correction mission, issued by the owner in chat on 2026-12-04, fixed documentation inconsistencies left by this mission's delivery — exclusively documentation; no code, tool, contract, test or decision was changed, and no history was rewritten.
+
+**Corrections applied:**
+
+| File | Correction |
+|---|---|
+| `AGENTS.md` | Status bullet still said "foundation only … not implemented yet"; now reflects the MISSION-001 foundation plus the MISSION-002 operational capability (procedures + `env-check` Tool Contract), with the still-unimplemented capabilities (testing/verification, code review, debugging, investigation) kept as future |
+| `ARCHITECTURE.md` | §2 specialization table said tools were "(none yet)"; now recognizes the `env-check` Tool Contract (`harness/tools/env-check.yaml`, code at `tools/`). Header status line updated to "refined by MISSION-002; D-001 to D-006". §11 fact updated to the accurate test-suite counts |
+| `harness/missions/MISSION-002-engineering-tooling.md` | AC-9 and AC-16 evidence said "50/50 test groups"; corrected to the execution report's accurate figures: **17 test groups, 50 assertions** |
+| This report | Summary line aligned to the same figures; this addendum records the correction |
+
+**Verification performed after the corrections:** link integrity across all repository Markdown (all local links resolve; counts in the commit's verification), YAML front matter still parses, residual-phrase grep confirms no remaining "50/50 test groups" or "none yet" claims, and no code/tool/contract/test file was touched (`git diff --name-only` limited to the four documentation files above).
+
+**Commit:** the dedicated documentation commit introducing this addendum (discoverable via `git log`; a commit cannot record its own SHA). Pushed to the session branch; no PR, no merge, per the mission instructions.
 
 ## Publication record
 

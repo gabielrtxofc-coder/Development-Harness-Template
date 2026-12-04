@@ -8,7 +8,7 @@ It is **not** an agent, runtime, orchestrator or execution environment. You keep
 
 - **What it is:** the software-development specialization of Harness Core, maintained as the base environment for future project harnesses ([ARCHITECTURE.md](ARCHITECTURE.md), sections 1–2).
 - **Type and origin:** `kind: functional`, derived from `harness-core` pinned at commit `f734ee80dbc5b07210ff17324132cc060c67124f` — see [harness/harness.yaml](harness/harness.yaml).
-- **Status:** foundation only (v0.1.0, established by MISSION-001). Specialized engineering capabilities — procedures, tool manifests, policies — are **not implemented yet**; they are added by future missions when justified ([ARCHITECTURE.md](ARCHITECTURE.md), section 4).
+- **Status:** foundation (v0.1.0, established by MISSION-001) plus the first operational capability (MISSION-002): environment verify/prepare procedures and the `env-check` tool under an explicit Tool Contract. Still future: testing/verification, code review, debugging and investigation capabilities — added by future missions when justified ([ARCHITECTURE.md](ARCHITECTURE.md), section 4).
 - **It does not:** duplicate Core content, fork the Core, or add runtime, orchestration or infrastructure (inherited; Core D-001, D-002).
 
 ## Context

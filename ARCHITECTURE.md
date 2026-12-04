@@ -1,6 +1,6 @@
 # Development Harness Template — Architecture
 
-> **Status:** Accepted (MISSION-001; decisions in [DECISIONS.md](DECISIONS.md), D-001 to D-005). This document describes the initial architecture: what is established, what is deliberately absent, and what is still open.
+> **Status:** Accepted (MISSION-001, refined by MISSION-002; decisions in [DECISIONS.md](DECISIONS.md), D-001 to D-006). This document describes the architecture: what is established, what is deliberately absent, and what is still open.
 > **Scope:** this document specifies. There is no runtime or code associated with it.
 > **Entry point for agents:** [AGENTS.md](AGENTS.md) · **Manifest:** [harness/harness.yaml](harness/harness.yaml)
 
@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|
 | Mission and report format, evidence standard, agent conduct | [MISSION_STANDARD.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/MISSION_STANDARD.md) | Application to engineering missions; persisted records under `harness/missions/` and `harness/reports/` |
 | How a derived harness is structured, its manifest, procedures, validation | [HARNESS_STANDARD.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/HARNESS_STANDARD.md) | This harness's own manifest and structure |
-| How tools are described when they exist | [TOOL_CONTRACTS.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/TOOL_CONTRACTS.md) | (none yet; see section 5) |
+| How tools are described when they exist | [TOOL_CONTRACTS.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/TOOL_CONTRACTS.md) | `env-check` Tool Contract at [harness/tools/env-check.yaml](harness/tools/env-check.yaml), code at [tools/](tools/) (MISSION-002) |
 | Risk levels, permission rules, fail-closed, credentials by reference | Core [ARCHITECTURE.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/ARCHITECTURE.md), section 6 | Hardened rules of this repository, if any (entry point, Rules and priority) |
 | Host capability discovery | Core CAPABILITIES.md, section 2 (Host Capability Check) | Statement of what foundation work needs (entry point, Tools) |
 | Decision governance and authority hierarchy | Core DECISIONS.md / D-031 | This harness's own decision register ([DECISIONS.md](DECISIONS.md)) |
@@ -167,7 +167,7 @@ tools/env-check.test.sh
 - No tags exist on the Core repository as of 2026-12-04; the diff between the pinned commit and `main` touches only the Core's own historical `harness/` records (never inherited), so the schemas and templates are identical at both.
 - The founding mission was issued by the owner in chat on 2026-12-04 (record: [harness/missions/MISSION-001-foundation.md](harness/missions/MISSION-001-foundation.md)); the MISSION-001 delivery is integrated into `main` (merge commits `8a19da5`, `ce98350`; PRs #1 and #2).
 - The manifest of this harness validates against the pinned Core schema (evidence in the MISSION-001 report).
-- MISSION-002 (issued in chat on 2026-12-04) added the first operational capability; the `env-check` tool contract validates against the pinned tool-contract schema and its test suite passes 50/50 (evidence in the MISSION-002 report).
+- MISSION-002 (issued in chat on 2026-12-04) added the first operational capability; the `env-check` tool contract validates against the pinned tool-contract schema and its test suite passes (17 test groups, 50 assertions; evidence in the MISSION-002 report).
 
 **Decisions established by this mission:** D-001 to D-005 in [DECISIONS.md](DECISIONS.md). **By MISSION-002:** D-006.
 
