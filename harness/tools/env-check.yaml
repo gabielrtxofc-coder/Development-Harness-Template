@@ -1,0 +1,128 @@
+# Tool contract: env-check (tool-contract/0.1).
+# Created from Harness Core templates/harness/tools/_tool.yaml (Core D-034).
+# Code: tools/env-check.sh (POSIX sh). Tests: tools/env-check.test.sh.
+# Reference: TOOL_CONTRACTS.md at the pinned Core ref (see harness/harness.yaml).
+# Schema validation: see ARCHITECTURE.md, section 9.
+
+contract: tool-contract/0.1
+id: env-check
+name: Environment Check
+version: 0.1.0
+kind: tool
+provided_by: functional:development-harness-template
+summary: Assesses whether a repository and its host environment are ready for engineering work (required tools, runtimes, project manifests); use before starting or resuming development on a project.
+description: >
+  Read-only readiness checker. It reports a READY / NOT READY verdict with the
+  individual checks that support it, so an agent can act on evidence instead of
+  assumptions. What it does NOT do: install or fix anything (that belongs to the
+  prepare-environment procedure), validate harness manifests (that is
+  check-jsonschema's job), or replace the Host Capability Check (Core
+  CAPABILITIES.md, section 2) for host-wide capabilities — it complements it
+  with project-level, reproducible checks. Manifest detection covers the root
+  of the target directory only (no recursion) by design: fast, deterministic,
+  and sufficient for baseline readiness.
+operations:
+  - name: check
+    summary: Assess the environment of a target repository directory and report a readiness verdict.
+    risk: read
+    idempotent: true
+    input:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Target directory to assess (default, and CLI default, current directory).
+        require_tool:
+          type: array
+          items:
+            type: string
+          description: Additional executables that must be present in PATH (CLI flag --require-tool, repeatable).
+        fail_on_unready:
+          type: boolean
+          description: CLI flag --fail-on-unready; exit 1 with PRECONDITION_FAILED when the verdict is NOT READY.
+      additionalProperties: false
+    output:
+      type: object
+      description: Readiness verdict, individual checks and detected project manifests.
+      properties:
+        ready:
+          type: boolean
+          description: True when no error-level check failed. Warnings never affect the verdict.
+        target:
+          type: string
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              severity:
+                type: string
+                enum: [error, warn]
+              status:
+                type: string
+                enum: [pass, fail]
+              detail:
+                type: string
+        project:
+          type: object
+          properties:
+            manifests:
+              type: array
+              items:
+                type: object
+    side_effects: []
+    evidence: [command]
+interfaces:
+  cli:
+    command: tools/env-check.sh
+    invocation: "tools/env-check.sh [--path DIR] [--require-tool NAME]... [--fail-on-unready] [--json] [--help] [--version]"
+    output: json
+requirements:
+  runtime: [{ name: sh, version: "any POSIX shell" }]
+  os: [linux, macos]
+  host_capabilities: [host.shell]
+  network: none
+  network_hosts: []
+  credentials: []
+permissions:
+  filesystem: { read: ["${workspace}/**"], write: [] }
+  process:
+    spawns: true
+    commands:
+      - "git -C <target> rev-parse --is-inside-work-tree (work-tree detection)"
+      - "sed (JSON string escaping)"
+      - "date +%s (duration timing)"
+  network: { egress: none }
+  external_effects: []
+  max_risk: read
+  requires_approval: []
+compatibility:
+  hosts: [any-with-shell]
+  os: [linux, macos]
+  tested_on:
+    - "linux (Debian bookworm; git 2.39.5, python 3.11.2, node v22.22.3, /bin/sh dash): tools/env-check.test.sh — 50/50 test groups passed on 2026-12-04 (MISSION-002)"
+  known_issues: []
+limits:
+  timeout_default_s: 30
+  scope: "root of the target directory only (no recursion); PATH lookups only; no command execution beyond the listed subprocesses"
+errors:
+  - code: env-check/TARGET_NOT_DIRECTORY
+    maps_to: INVALID_INPUT
+    description: The --path argument points to an existing file, not a directory.
+license:
+  spdx: MIT
+  origin: "https://github.com/gabielrtxofc-coder/Development-Harness-Template"
+owner: gabielrtxofc-coder
+docs: "tools/env-check.sh --help; harness/procedures/verify-environment.md"
+examples:
+  - name: ready-repo
+    command: "tools/env-check.sh --json --path ."
+    expects: "exit 0; envelope ok:true; data.ready:true (on this repository); meta.tool=env-check"
+  - name: missing-target
+    command: "tools/env-check.sh --path <path-that-does-not-exist>"
+    expects: "exit 1; envelope ok:false; error.code=NOT_FOUND"
+  - name: not-ready-fail-flag
+    command: "tools/env-check.sh --path <project-without-runtimes-installed> --fail-on-unready"
+    expects: "exit 1; envelope ok:false; error.code=PRECONDITION_FAILED; error.details.failed_checks lists the failed check ids"
