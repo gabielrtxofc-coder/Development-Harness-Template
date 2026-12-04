@@ -80,9 +80,9 @@ Mission-specific (§12): none — procedures are actionable (tables of concrete 
 
 ## Continuity state
 
-- **Where it stopped:** MISSION-002 implementation complete and verified; mission state `accepted`; dedicated commits pushed to the session branch (Publication record below). No PR, no merge into `main` (per the mission).
-- **Pending:** owner review/integration of the branch into `main`; owner decision on the next capability (ARCHITECTURE.md §11, Q-4 revised text).
-- **Not integrated:** this branch's new commits are not merged into `main`; nothing else unintegrated.
+- **Where it stopped:** MISSION-002 implementation complete and verified; mission state `accepted`; dedicated commits pushed to the session branch (Publication record below). *Update 2026-12-04: integrated into `main` via [PR #3](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/3) — merge commit `af06b4e1c901367bf43d1764938db11cacda0c69`, merge method: merge commit (no squash), source branch preserved. Owner-authorized.*
+- **Pending:** owner decision on the next capability (ARCHITECTURE.md §11, Q-4 revised text).
+- **Not integrated:** ~~this branch's new commits are not merged into `main`~~ — resolved: merged via PR #3 on 2026-12-04 (merge commit `af06b4e`); nothing else unintegrated.
 - **How to resume:** start at `AGENTS.md` → [verify-environment](../procedures/verify-environment.md) to establish readiness → `ARCHITECTURE.md`/`DECISIONS.md` → this report → `git log`. The next mission can consume the procedures/tool immediately.
 
 ## Publication record
