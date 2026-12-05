@@ -177,7 +177,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--check", action="append", default=[], dest="checks", help="Run only check(s) with this id (repeatable)")
     parser.add_argument("--kind", action="append", default=[], dest="kinds", help="Run only checks of this kind (repeatable)")
     parser.add_argument("--dry-run", action="store_true", help="Validate config and report planned checks without executing them")
-    parser.add_argument("--approved", action="store_true", help="Explicitly authorize command execution after human/mission approval when no host OS sandbox is asserted")
     parser.add_argument("--timeout", type=float, default=None, help="Override default timeout in seconds for all checks")
     parser.add_argument("--max-output-bytes", type=int, default=DEFAULT_MAX_OUTPUT_BYTES, help=f"Max captured bytes per stream per check (default: {DEFAULT_MAX_OUTPUT_BYTES})")
     parser.add_argument("--fail-fast", action="store_true", help="Stop running remaining checks after the first failure")
@@ -681,34 +680,35 @@ def run_check(check: dict[str, Any], max_output_bytes: int, env: dict[str, str])
     }
 
 
-def check_execution_authorization(args: argparse.Namespace, duration_ms: int) -> str:
+def check_execution_authorization(host_authorized: bool, duration_ms: int) -> None:
     """Enforce fail-closed execution gate for non-dry-run runs.
 
-    Returns the verified authorization mode ('sandbox' or 'approved'), or
-    aborts with APPROVAL_REQUIRED (exit 1) when neither host OS sandbox
-    isolation nor explicit human/host approval is present.
-    Never trusts any field inside project.json.
+    Caller-controlled inputs (CLI flags such as --approved, environment
+    variables such as HARNESS_SANDBOX or HARNESS_VERIFY_EXEC_MODE, and fields
+    inside project.json) are NEVER accepted as proof of OS sandbox isolation
+    or human approval.
+
+    Because plain CLI invocation provides no verifiable host trust channel for
+    approval or OS-level isolation, non-dry-run CLI runs fail closed with
+    APPROVAL_REQUIRED unless invoked by a trusted host integration that sets
+    `host_authorized=True` in-process after enforcing host-level approval.
     """
-    exec_mode = os.environ.get("HARNESS_VERIFY_EXEC_MODE", "").strip().lower()
-    if os.environ.get("HARNESS_SANDBOX") == "1" or exec_mode == "sandbox":
-        return "sandbox"
-    if args.approved or exec_mode == "approved":
-        return "approved"
+    if host_authorized:
+        return
     emit_error(
         "APPROVAL_REQUIRED",
-        "refusing to execute project.json commands without host sandbox isolation or explicit approval",
-        "Inspect planned commands with --dry-run first; then run inside a host-isolated sandbox (HARNESS_SANDBOX=1) or pass --approved after explicit human approval.",
+        "refusing to execute project.json commands: no verifiable host approval channel is present on CLI",
+        "Inspect planned commands with --dry-run. Caller-set env vars (HARNESS_SANDBOX, HARNESS_VERIFY_EXEC_MODE) and CLI flags cannot prove host isolation or human approval; execution requires host-enforced approval per permissions.requires_approval.",
         {
             "dry_run_hint": "tools/verify --path <dir> --dry-run --json",
-            "accepted_signals": ["HARNESS_SANDBOX=1", "HARNESS_VERIFY_EXEC_MODE=sandbox|approved", "--approved"],
+            "rejected_spoofable_signals": ["HARNESS_SANDBOX", "HARNESS_VERIFY_EXEC_MODE", "--approved"],
         },
         duration_ms,
         1,
     )
-    return "unreachable"
 
 
-def main(argv: list[str]) -> None:
+def main(argv: list[str], *, _host_authorized: bool = False) -> None:
     t_start = time.monotonic()
     args = parse_args(argv)
 
@@ -763,7 +763,7 @@ def main(argv: list[str]) -> None:
     )
 
     if not args.dry_run:
-        check_execution_authorization(args, int((time.monotonic() - t_start) * 1000))
+        check_execution_authorization(_host_authorized, int((time.monotonic() - t_start) * 1000))
 
     results: list[dict[str, Any]] = []
     env = sanitized_env()

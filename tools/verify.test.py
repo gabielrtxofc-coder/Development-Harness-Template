@@ -50,20 +50,51 @@ def check(cond: bool, name: str, detail: str = "") -> None:
         bad(name, detail)
 
 
-def run_verify(
+def run_verify_cli(
     args: list[str],
     extra_env: dict[str, str] | None = None,
-    sandbox: bool = True,
 ) -> tuple[int, str, str, dict[str, Any] | None]:
+    """Invoke tools/verify as a real CLI subprocess (no internal authorization)."""
     env = os.environ.copy()
-    env.pop("HARNESS_SANDBOX", None)
-    env.pop("HARNESS_VERIFY_EXEC_MODE", None)
-    if sandbox:
-        env["HARNESS_SANDBOX"] = "1"
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
         [sys.executable, str(VERIFY_BIN), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=30,
+    )
+    parsed = None
+    if proc.stdout.strip():
+        try:
+            parsed = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            parsed = None
+    return proc.returncode, proc.stdout, proc.stderr, parsed
+
+
+def run_verify(
+    args: list[str],
+    extra_env: dict[str, str] | None = None,
+) -> tuple[int, str, str, dict[str, Any] | None]:
+    """Invoke tools/verify's execution engine in-process via a test harness with
+    _host_authorized=True (not reachable via CLI flags or env vars), to test
+    execution behavior (timeouts, process-group kill, output cap, redaction).
+    """
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    loader = (
+        "import importlib.machinery, importlib.util, json, sys\n"
+        f"loader = importlib.machinery.SourceFileLoader('verify_mod', {str(VERIFY_BIN)!r})\n"
+        "spec = importlib.util.spec_from_loader('verify_mod', loader)\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(mod)\n"
+        f"mod.main({args!r}, _host_authorized=True)\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", loader],
         capture_output=True,
         text=True,
         env=env,
@@ -332,11 +363,11 @@ def main() -> int:
             "T16 reproducible results across runs",
         )
 
-        # T17 contract example 1: dry-run on this repository
-        code, _, _, env = run_verify(["--path", str(REPO_ROOT), "--dry-run", "--json"], sandbox=False)
+        # T17 contract example 1: dry-run on this repository (real CLI subprocess)
+        code, _, _, env = run_verify_cli(["--path", str(REPO_ROOT), "--dry-run", "--json"])
         check(code == 0 and env is not None and env["ok"] is True and env["data"]["status"] == "dry_run", "T17 contract example: dry-run on this repo")
 
-        # T18 fail-closed execution gate (sandbox vs explicit approval vs untrusted config)
+        # T18 trust boundary & fail-closed CLI tests (F-03 / F-04)
         gate_marker = ws / "gate-ran.txt"
         write_json(ws / "project.json", {
             "name": "untrusted-demo",
@@ -346,23 +377,25 @@ def main() -> int:
                 {"id": "touch", "kind": "custom", "command": [sys.executable, "-c", f"open({str(gate_marker)!r}, 'w').write('ran')"]}
             ],
         })
-        # T18a: no sandbox and no --approved -> fail-closed APPROVAL_REQUIRED, command NOT executed
-        code, _, _, env = run_verify(["--path", str(ws)], sandbox=False)
-        check(code == 1 and env is not None and env["ok"] is False and env["error"]["code"] == "APPROVAL_REQUIRED", "T18a fail-closed without sandbox or --approved -> APPROVAL_REQUIRED")
-        check(not gate_marker.exists(), "T18b untrusted project.json self-claim ignored and command not executed")
+        # T18a: manually setting HARNESS_SANDBOX=1 does NOT prove isolation -> blocked
+        code, _, _, env = run_verify_cli(["--path", str(ws)], extra_env={"HARNESS_SANDBOX": "1"})
+        check(code == 1 and env is not None and env["ok"] is False and env["error"]["code"] == "APPROVAL_REQUIRED" and not gate_marker.exists(), "T18a HARNESS_SANDBOX=1 does not prove isolation -> APPROVAL_REQUIRED")
 
-        # T18c: --dry-run works without sandbox or approval and does not execute
-        code, _, _, env = run_verify(["--path", str(ws), "--dry-run"], sandbox=False)
-        check(code == 0 and env is not None and env["data"]["status"] == "dry_run" and not gate_marker.exists(), "T18c --dry-run inspects without executing or granting approval")
+        # T18b: manually setting HARNESS_VERIFY_EXEC_MODE=sandbox does NOT prove isolation -> blocked
+        code, _, _, env = run_verify_cli(["--path", str(ws)], extra_env={"HARNESS_VERIFY_EXEC_MODE": "sandbox"})
+        check(code == 1 and env is not None and env["ok"] is False and env["error"]["code"] == "APPROVAL_REQUIRED" and not gate_marker.exists(), "T18b HARNESS_VERIFY_EXEC_MODE=sandbox does not prove isolation -> APPROVAL_REQUIRED")
 
-        # T18d: execution allowed when host asserts sandbox isolation (HARNESS_SANDBOX=1)
-        code, _, _, env = run_verify(["--path", str(ws)], sandbox=True)
-        check(code == 0 and env is not None and env["data"]["status"] == "passed" and gate_marker.exists(), "T18d execution succeeds in host-isolated sandbox (HARNESS_SANDBOX=1)")
-        gate_marker.unlink()
+        # T18c: passing --approved does NOT prove human approval -> rejected, command not executed
+        code, _, _, env = run_verify_cli(["--path", str(ws), "--approved"])
+        check(code == 2 and env is not None and env["ok"] is False and env["error"]["code"] == "INVALID_INPUT" and not gate_marker.exists(), "T18c --approved flag rejected and does not prove human approval")
 
-        # T18e: execution allowed without sandbox when explicit --approved is passed
-        code, _, _, env = run_verify(["--path", str(ws), "--approved"], sandbox=False)
-        check(code == 0 and env is not None and env["data"]["status"] == "passed" and gate_marker.exists(), "T18e execution succeeds with explicit --approved without sandbox")
+        # T18d: bare non-dry-run CLI invocation without verifiable host approval -> fail-closed
+        code, _, _, env = run_verify_cli(["--path", str(ws)])
+        check(code == 1 and env is not None and env["ok"] is False and env["error"]["code"] == "APPROVAL_REQUIRED" and not gate_marker.exists(), "T18d non-dry-run CLI blocked fail-closed without verifiable host approval")
+
+        # T18e: --dry-run continues working over CLI without executing commands
+        code, _, _, env = run_verify_cli(["--path", str(ws), "--dry-run"])
+        check(code == 0 and env is not None and env["data"]["status"] == "dry_run" and not gate_marker.exists(), "T18e --dry-run inspects over CLI without executing commands")
 
     print(f"{PASS_COUNT} passed, {FAIL_COUNT} failed")
     return 0 if FAIL_COUNT == 0 else 1

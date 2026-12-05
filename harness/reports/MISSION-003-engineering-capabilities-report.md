@@ -37,7 +37,15 @@ branch: "arena/1056b10c-development-harness-template"
 
 1. **Filesystem permissions differentiation (`harness/tools/verify.yaml`):** Explicitly separated `tools/verify` itself (reads `project.json` and resolves workspace paths; writes nothing) from spawned subprocesses (`*`, inheriting all read/write paths permitted by the host sandbox, or by the host OS user when no sandbox is present).
 2. **Fail-closed execution gate (`tools/verify`, `tools/verify.test.py`):** Non-dry-run execution now refuses to run (`exit 1`, `APPROVAL_REQUIRED`) unless either: (a) the host asserts OS-level filesystem and network isolation via `HARNESS_SANDBOX=1` or `HARNESS_VERIFY_EXEC_MODE=sandbox`, or (b) explicit human/host approval is passed via `--approved` or `HARNESS_VERIFY_EXEC_MODE=approved`. `--dry-run` never executes commands and never counts as approval; self-declared trust fields in `project.json` are ignored.
-3. **Canonical `requires_approval` (`harness/tools/verify.yaml`):** Replaced natural-language prose with the canonical operation name `requires_approval: [verify]` per `tool-contract/0.1`, documenting host responsibilities without conflating `host.shell` with `host.sandbox` or `host.approval`. Covered by `T18a`–`T18e` (total: 53 + 43 = 96 assertions).
+## 2.3. MISSION-003-FIX-3 Trust Boundary Alignment (F-03 / F-04)
+
+1. **Removed spoofable CLI/env authorization bypasses (`tools/verify`):** Removed `HARNESS_SANDBOX=1`, `HARNESS_VERIFY_EXEC_MODE=sandbox|approved`, and `--approved`. Because plain CLI invocation provides no verifiable, unforgeable host channel to prove either OS-level isolation (F-03) or human approval (F-04), non-dry-run CLI invocations now always fail closed with `APPROVAL_REQUIRED` (exit `1`).
+2. **Contract consistency (`harness/tools/verify.yaml`):** `permissions.requires_approval: [verify]` is now 100% consistent with `TOOL_CONTRACTS.md` (no conditional sandbox bypass contradicting "always requires approval").
+3. **Trust boundary clarity:**
+   - **Host guarantees:** OS-level sandbox/container isolation (e.g. Arena E2B sandbox with network allowlist) and host-level approval UI/policy.
+   - **Executable verifies:** `project.json` schema, workspace `realpath` boundary (config, `cwd`, relative `command[0]`), `shell=False`, full process-group timeout (`SIGTERM` -> `SIGKILL`), output byte cap, sensitive env stripping & output redaction.
+   - **External authorization required:** Non-dry-run execution requires host-enforced approval; plain CLI has no verifiable channel to receive it, so it fails closed (`APPROVAL_REQUIRED`).
+4. **Tests (`tools/verify.test.py`):** `T18a`–`T18e` verify over real CLI subprocesses that `HARNESS_SANDBOX=1`, `HARNESS_VERIFY_EXEC_MODE=sandbox`, `--approved`, and bare non-dry-run invocations are all blocked without executing commands, while `--dry-run` works cleanly; `T06`–`T16` (including `T11d`/`T11e`) verify the execution engine via an internal Python-only hook (`_host_authorized=True`, unreachable from CLI/env). Total: **53 + 43 = 96 assertions passed, 0 failed**.
 
 ## 3. Operational Capability Exercises
 

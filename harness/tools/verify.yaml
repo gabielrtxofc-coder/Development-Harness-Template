@@ -17,18 +17,19 @@ description: >
   grace poll -> SIGKILL), workspace/symlink path boundary checks, output size
   caps, and sensitive env/output redaction. Supports --dry-run to validate
   configuration and preview planned commands without executing them.
-  Security model & fail-closed gate: project.json contains executable
+  Security model & fail-closed trust boundary: project.json contains executable
   instructions and is never trusted to self-authorize. This tool does NOT
   provide OS-level sandboxing or containerization, and host.shell does NOT
   imply host.sandbox or host.approval. Spawned subprocesses inherit all
   filesystem, process, and network permissions granted by the host sandbox
-  (or by the host OS user when no sandbox is present). For non-dry-run
-  execution, tools/verify enforces a fail-closed gate and exits with
-  APPROVAL_REQUIRED unless either: (1) the host asserts OS-level filesystem
-  and network isolation via HARNESS_SANDBOX=1 or HARNESS_VERIFY_EXEC_MODE=sandbox,
-  or (2) explicit human/host approval is passed via --approved or
-  HARNESS_VERIFY_EXEC_MODE=approved. --dry-run never executes commands and
-  never counts as approval.
+  (or by the host OS user when no sandbox is present). Per TOOL_CONTRACTS.md,
+  permissions.requires_approval: [verify] means the verify operation ALWAYS
+  requires host-enforced human approval before executing declared commands.
+  Because plain CLI invocation has no verifiable host channel to prove either
+  OS isolation or human approval, tools/verify ignores caller-controlled env
+  vars (such as HARNESS_SANDBOX or HARNESS_VERIFY_EXEC_MODE), provides no
+  self-approval CLI flag, and fails closed with APPROVAL_REQUIRED on non-dry-run
+  CLI invocations. --dry-run never executes commands and never counts as approval.
 operations:
   - name: verify
     summary: Validate project.json and run (or dry-run) the selected verification checks.
@@ -57,9 +58,6 @@ operations:
         dry_run:
           type: boolean
           description: Validate config and report planned checks with status not_run without executing them (CLI --dry-run). Does not count as execution approval.
-        approved:
-          type: boolean
-          description: Explicitly authorize execution after human/mission approval when no host OS sandbox is asserted (CLI --approved).
         timeout:
           type: number
           description: Override timeout in seconds for all checks (CLI --timeout, max 600).
@@ -120,7 +118,7 @@ operations:
 interfaces:
   cli:
     command: tools/verify
-    invocation: "tools/verify [--path DIR] [--config FILE] [--check ID]... [--kind KIND]... [--dry-run] [--approved] [--timeout SECONDS] [--max-output-bytes BYTES] [--fail-fast] [--json] [--help] [--version]"
+    invocation: "tools/verify [--path DIR] [--config FILE] [--check ID]... [--kind KIND]... [--dry-run] [--timeout SECONDS] [--max-output-bytes BYTES] [--fail-fast] [--json] [--help] [--version]"
     output: json
 requirements:
   runtime: [{ name: python3, version: ">=3.10 (stdlib only)" }]
@@ -149,12 +147,12 @@ compatibility:
   hosts: [any-with-python3]
   os: [linux, macos]
   tested_on:
-    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — 43/43 assertions passed on 2026-12-04 (MISSION-003-FIX-2)"
+    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — 43/43 assertions passed on 2026-12-04 (MISSION-003-FIX-3)"
   known_issues:
-    - "Does not provide OS-level sandboxing; spawned commands inherit host sandbox permissions (or host OS user permissions when no sandbox is present). Fails closed with APPROVAL_REQUIRED unless HARNESS_SANDBOX=1 / HARNESS_VERIFY_EXEC_MODE=sandbox or --approved / HARNESS_VERIFY_EXEC_MODE=approved is provided."
+    - "Does not provide OS-level sandboxing; spawned commands inherit host sandbox permissions (or host OS user permissions when no sandbox is present). Because plain CLI invocation provides no verifiable host approval or sandbox channel, non-dry-run CLI runs fail closed with APPROVAL_REQUIRED."
 limits:
   timeout_default_s: 60
-  scope: "tools/verify validates config, cwd, and relative command[0] against workspace realpath, max timeout 600s, max output 1MiB/stream. Subprocesses are NOT isolated by tools/verify; fail-closed gate requires host sandbox signal or explicit --approved."
+  scope: "tools/verify validates config, cwd, and relative command[0] against workspace realpath, max timeout 600s, max output 1MiB/stream. Subprocesses are NOT isolated by tools/verify; non-dry-run CLI runs fail closed with APPROVAL_REQUIRED."
 errors:
   - code: verify/CHECKS_FAILED
     maps_to: PRECONDITION_FAILED
@@ -174,6 +172,6 @@ examples:
   - name: missing-config
     command: "tools/verify --path <dir-without-project-json>"
     expects: "exit 1; envelope ok:false; error.code=NOT_FOUND"
-  - name: run-repo-checks
-    command: "HARNESS_SANDBOX=1 tools/verify --path . --json"
-    expects: "exit 0; envelope ok:true; data.status=passed; data.summary.failed=0"
+  - name: fail-closed-cli
+    command: "tools/verify --path . --json"
+    expects: "exit 1; envelope ok:false; error.code=APPROVAL_REQUIRED (plain CLI has no verifiable host approval channel)"
