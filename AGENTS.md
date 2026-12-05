@@ -8,7 +8,7 @@ It is **not** an agent, runtime, orchestrator or execution environment. You keep
 
 - **What it is:** the software-development specialization of Harness Core, maintained as the base environment for future project harnesses ([ARCHITECTURE.md](ARCHITECTURE.md), sections 1–2).
 - **Type and origin:** `kind: functional`, derived from `harness-core` pinned at commit `f734ee80dbc5b07210ff17324132cc060c67124f` — see [harness/harness.yaml](harness/harness.yaml).
-- **Status:** foundation (v0.1.0, established by MISSION-001), environment readiness (MISSION-002: `env-check` + environment procedures), and Phase 2 initial engineering & quality capabilities (MISSION-003: `verify` tool with `project.json`, plus operational procedures for testing, debugging, code review, and investigation).
+- **Status:** foundation (v0.1.0, established by MISSION-001), environment readiness (MISSION-002: `env-check` + environment procedures), Phase 2 engineering & quality capabilities (MISSION-003: `verify` tool with `project.json`, plus operational procedures for testing, debugging, code review, and investigation), and Phase 3 full-cycle development components ([development](harness/procedures/development.md) orchestrator, [project-discovery](harness/procedures/project-discovery.md), [recovery](harness/procedures/recovery.md), [continuity](harness/procedures/continuity.md), [execution-rules](harness/policies/execution-rules.md), and adapted [mission](harness/templates/mission.md) / [delivery-report](harness/templates/delivery-report.md) templates).
 - **It does not:** duplicate Core content, fork the Core, or add runtime, orchestration or infrastructure (inherited; Core D-001, D-002).
 
 ## Context
@@ -17,11 +17,12 @@ It is **not** an agent, runtime, orchestrator or execution environment. You keep
 |---|---|---|
 | What this harness is; how it relates to the Core | [ARCHITECTURE.md](ARCHITECTURE.md) | Decision (M001) |
 | Which decisions are in force and why | [DECISIONS.md](DECISIONS.md) | Decision |
-| How to structure, execute and report a mission | Core [MISSION_STANDARD.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/MISSION_STANDARD.md) | Inherited standard |
-| Risk levels, permissions, evidence and quality rules | Core ARCHITECTURE.md §6 at the pinned ref | Inherited standard |
+| How to structure, execute and report a mission | Core [MISSION_STANDARD.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/MISSION_STANDARD.md); adapted templates in [harness/templates/mission.md](harness/templates/mission.md) and [harness/templates/delivery-report.md](harness/templates/delivery-report.md) | Inherited standard + adapted templates (Phase 3) |
+| Risk levels, permissions, evidence and quality rules | Core ARCHITECTURE.md §6 at the pinned ref; operational autonomy policy in [harness/policies/execution-rules.md](harness/policies/execution-rules.md) | Inherited standard + policy (Phase 3) |
 | How to describe tools, when tools are added | Core [TOOL_CONTRACTS.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/TOOL_CONTRACTS.md) | Inherited standard |
-| What the last mission achieved; where work stopped | [harness/reports/](harness/reports/) (latest report) | Fact |
+| What the last mission achieved; where work stopped | [harness/reports/](harness/reports/) (latest report) via [harness/procedures/continuity.md](harness/procedures/continuity.md) | Fact + procedure (Phase 3) |
 | How to prepare and verify a development environment | [harness/procedures/](harness/procedures/) | Decision (M002) |
+| How to orchestrate a complete development mission | [harness/procedures/development.md](harness/procedures/development.md) | Procedure (Phase 3) |
 | Known limitations and open questions | [ARCHITECTURE.md](ARCHITECTURE.md), sections 10–11 | Fact |
 
 Facts are separated from hypotheses in ARCHITECTURE.md section 11 and in every mission report. The pinned Core's conceptual reference document has no normative force here (Core D-031).
@@ -39,7 +40,7 @@ Facts are separated from hypotheses in ARCHITECTURE.md section 11 and in every m
 | No destructive git operations (force push, history rewrite, branch/tag deletion) on this repository | Host approval + convention |
 | Secrets and credentials only by reference; never in files, reports, logs or evidence | Host environment; Core D-027 |
 
-In conflicts, the strongest restriction wins (Core ARCHITECTURE.md §6.2). Authority order in this repository: accepted decisions in [DECISIONS.md](DECISIONS.md) → this entry point and [ARCHITECTURE.md](ARCHITECTURE.md) → inherited Core standards at the pinned ref → conceptual reference (non-normative).
+In conflicts, the strongest restriction wins (Core ARCHITECTURE.md §6.2): restrictions accumulate across layers and no mission or local rule may loosen host technical controls, accepted decisions, or inherited Core safety invariants. Operational rules on routine technical autonomy, scope, pre-existing workspace changes, file/dependency conditions, sensitive data, human-authorization gates, and escalation live in [harness/policies/execution-rules.md](harness/policies/execution-rules.md). Authority order in this repository: host technical enforcement → accepted decisions in [DECISIONS.md](DECISIONS.md) → this entry point, [ARCHITECTURE.md](ARCHITECTURE.md), and [execution-rules.md](harness/policies/execution-rules.md) → inherited Core standards at the pinned ref → active mission instructions (which narrow scope/constraints and grant mission-specific approvals) → conceptual reference (non-normative).
 
 ## Tools
 
@@ -53,12 +54,16 @@ In conflicts, the strongest restriction wins (Core ARCHITECTURE.md §6.2). Autho
 
 | Procedure | When to use |
 |---|---|
+| [development](harness/procedures/development.md) | When a mission spans the full cycle (intake → discovery → planning → implementation → verification → recovery → delivery → continuity): read `harness/procedures/development.md` to orchestrate the mechanisms below; for narrow tasks use the specific procedure directly |
+| [project-discovery](harness/procedures/project-discovery.md) | After mission intake or when resuming in an uncertain workspace: establish a proportional read-only baseline (Git state, readiness, manifests, existing features, quality checks) before planning |
 | [verify-environment](harness/procedures/verify-environment.md) | Before starting or resuming work on a project, or when builds/tests fail environmentally: run env-check, interpret the envelope, decide proceed / fix / escalate |
 | [prepare-environment](harness/procedures/prepare-environment.md) | When the environment is not ready: resolve failed checks within permissions, re-verify, escalate what needs humans |
-| [investigation](harness/procedures/investigation.md) | Before modifying an unfamiliar repository or subsystem: map structure, entry points, contracts, and flows; separate verified facts from hypotheses |
+| [investigation](harness/procedures/investigation.md) | When subsystem structure, entry points, contracts, or call flows are non-obvious: trace code paths read-only and separate verified facts from hypotheses |
 | [testing](harness/procedures/testing.md) | After changes or before declaring completion: discover and run tests proportional to risk (via `tools/verify` when `project.json` exists), interpret results, fix regressions, report evidence |
-| [debugging](harness/procedures/debugging.md) | When tests fail or behavior is unexpected: reproduce minimally, isolate root cause vs. symptom, fix, add regression test, re-verify |
+| [recovery](harness/procedures/recovery.md) | When verification fails, regressions appear, environment/dependency/conflict/integration issues block work, or a session resumes after interruption: coordinate failure triage, root-cause recovery, loop breaking, and safe escalation |
+| [debugging](harness/procedures/debugging.md) | When a code-level test fails or behavior is unexpected: reproduce minimally, isolate root cause vs. symptom, fix, add regression test, re-verify |
 | [code-review](harness/procedures/code-review.md) | Before finalizing changes or merging: audit diff for bugs, regressions, security issues, and contract breaks; classify real findings by severity |
+| [continuity](harness/procedures/continuity.md) | At session start, before pausing/blocking/escalating, and at delivery: recover and record operational mission state across sessions using `harness/missions/`, `harness/reports/`, `DECISIONS.md`, and Git |
 
 Procedures are practical references, not mandatory scripts (inherited; Core HARNESS_STANDARD §6).
 
@@ -82,8 +87,8 @@ Procedures are practical references, not mandatory scripts (inherited; Core HARN
 
 ## Current state and resume
 
-- **Current state:** foundation established by [MISSION-001](harness/missions/MISSION-001-foundation.md) (integrated into `main` via PRs #1/#2); environment readiness (`env-check` + procedures) established by [MISSION-002](harness/missions/MISSION-002-engineering-tooling.md); Phase 2 initial engineering & quality capabilities (`verify` tool, `project.json`, testing/debugging/code-review/investigation procedures, `env-check` consistency fixes) established by [MISSION-003](harness/missions/MISSION-003-engineering-capabilities.md); report and continuity state: [harness/reports/MISSION-003-engineering-capabilities-report.md](harness/reports/MISSION-003-engineering-capabilities-report.md).
-- **How to resume:** read this file → [ARCHITECTURE.md](ARCHITECTURE.md) → [DECISIONS.md](DECISIONS.md) → the latest report in `harness/reports/` → `git log` for recent context. Then take the next mission.
+- **Current state:** foundation established by [MISSION-001](harness/missions/MISSION-001-foundation.md) (integrated into `main` via PRs #1/#2); environment readiness (`env-check` + procedures) established by [MISSION-002](harness/missions/MISSION-002-engineering-tooling.md); Phase 2 engineering & quality capabilities (`verify` tool, `project.json`, testing/debugging/code-review/investigation procedures, `env-check` consistency fixes) established by [MISSION-003](harness/missions/MISSION-003-engineering-capabilities.md) (report: [harness/reports/MISSION-003-engineering-capabilities-report.md](harness/reports/MISSION-003-engineering-capabilities-report.md)); Phase 3 full-cycle components integrated ([development](harness/procedures/development.md), [project-discovery](harness/procedures/project-discovery.md), [recovery](harness/procedures/recovery.md), [continuity](harness/procedures/continuity.md), [execution-rules](harness/policies/execution-rules.md), [mission](harness/templates/mission.md), [delivery-report](harness/templates/delivery-report.md); issued via chat missions after `MISSION-003`, so inspect `git log` alongside `harness/reports/`).
+- **How to resume:** follow [continuity](harness/procedures/continuity.md) — read this file → [ARCHITECTURE.md](ARCHITECTURE.md) → [DECISIONS.md](DECISIONS.md) → active/latest records in `harness/missions/` and `harness/reports/` → reconcile with live `git status` / `git log` and `tools/env-check.sh`. Then proceed from the reconciled workflow stage.
 
 ## When to stop
 
