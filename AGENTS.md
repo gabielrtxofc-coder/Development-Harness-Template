@@ -8,7 +8,7 @@ It is **not** an agent, runtime, orchestrator or execution environment. You keep
 
 - **What it is:** the software-development specialization of Harness Core, maintained as the base environment for future project harnesses ([ARCHITECTURE.md](ARCHITECTURE.md), sections 1–2).
 - **Type and origin:** `kind: functional`, derived from `harness-core` pinned at commit `f734ee80dbc5b07210ff17324132cc060c67124f` — see [harness/harness.yaml](harness/harness.yaml).
-- **Status:** foundation (v0.1.0, established by MISSION-001), environment readiness (MISSION-002: `env-check` + environment procedures), and Phase 2 initial engineering & quality capabilities (MISSION-003: `verify` tool with `project.json`, plus operational procedures for testing, debugging, code review, and investigation).
+- **Status:** foundation (v0.1.0, established by MISSION-001), environment readiness (MISSION-002: `env-check` + environment procedures), Phase 2 initial engineering & quality capabilities (MISSION-003: `verify` tool with `project.json`, plus operational procedures for testing, debugging, code review, and investigation), and Phase 3 first component (development workflow orchestrating the full cycle, [harness/procedures/development.md](harness/procedures/development.md)).
 - **It does not:** duplicate Core content, fork the Core, or add runtime, orchestration or infrastructure (inherited; Core D-001, D-002).
 
 ## Context
@@ -22,6 +22,7 @@ It is **not** an agent, runtime, orchestrator or execution environment. You keep
 | How to describe tools, when tools are added | Core [TOOL_CONTRACTS.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/TOOL_CONTRACTS.md) | Inherited standard |
 | What the last mission achieved; where work stopped | [harness/reports/](harness/reports/) (latest report) | Fact |
 | How to prepare and verify a development environment | [harness/procedures/](harness/procedures/) | Decision (M002) |
+| How to orchestrate a complete development mission | [harness/procedures/development.md](harness/procedures/development.md) | Procedure (Phase 3) |
 | Known limitations and open questions | [ARCHITECTURE.md](ARCHITECTURE.md), sections 10–11 | Fact |
 
 Facts are separated from hypotheses in ARCHITECTURE.md section 11 and in every mission report. The pinned Core's conceptual reference document has no normative force here (Core D-031).
@@ -53,6 +54,7 @@ In conflicts, the strongest restriction wins (Core ARCHITECTURE.md §6.2). Autho
 
 | Procedure | When to use |
 |---|---|
+| [development](harness/procedures/development.md) | When a mission spans the full cycle (intake → discovery → planning → implementation → verification → correction → delivery): read `harness/procedures/development.md` to orchestrate the procedures below; for narrow tasks use the specific procedure directly |
 | [verify-environment](harness/procedures/verify-environment.md) | Before starting or resuming work on a project, or when builds/tests fail environmentally: run env-check, interpret the envelope, decide proceed / fix / escalate |
 | [prepare-environment](harness/procedures/prepare-environment.md) | When the environment is not ready: resolve failed checks within permissions, re-verify, escalate what needs humans |
 | [investigation](harness/procedures/investigation.md) | Before modifying an unfamiliar repository or subsystem: map structure, entry points, contracts, and flows; separate verified facts from hypotheses |
@@ -82,7 +84,7 @@ Procedures are practical references, not mandatory scripts (inherited; Core HARN
 
 ## Current state and resume
 
-- **Current state:** foundation established by [MISSION-001](harness/missions/MISSION-001-foundation.md) (integrated into `main` via PRs #1/#2); environment readiness (`env-check` + procedures) established by [MISSION-002](harness/missions/MISSION-002-engineering-tooling.md); Phase 2 initial engineering & quality capabilities (`verify` tool, `project.json`, testing/debugging/code-review/investigation procedures, `env-check` consistency fixes) established by [MISSION-003](harness/missions/MISSION-003-engineering-capabilities.md); report and continuity state: [harness/reports/MISSION-003-engineering-capabilities-report.md](harness/reports/MISSION-003-engineering-capabilities-report.md).
+- **Current state:** foundation established by [MISSION-001](harness/missions/MISSION-001-foundation.md) (integrated into `main` via PRs #1/#2); environment readiness (`env-check` + procedures) established by [MISSION-002](harness/missions/MISSION-002-engineering-tooling.md); Phase 2 initial engineering & quality capabilities (`verify` tool, `project.json`, testing/debugging/code-review/investigation procedures, `env-check` consistency fixes) established by [MISSION-003](harness/missions/MISSION-003-engineering-capabilities.md) (report: [harness/reports/MISSION-003-engineering-capabilities-report.md](harness/reports/MISSION-003-engineering-capabilities-report.md)); Phase 3 first component ([development](harness/procedures/development.md) full-cycle orchestration workflow) integrated (remaining six Phase 3 components pending).
 - **How to resume:** read this file → [ARCHITECTURE.md](ARCHITECTURE.md) → [DECISIONS.md](DECISIONS.md) → the latest report in `harness/reports/` → `git log` for recent context. Then take the next mission.
 
 ## When to stop

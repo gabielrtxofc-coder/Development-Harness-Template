@@ -1,6 +1,6 @@
 # Development Harness Template — Architecture
 
-> **Status:** Accepted (MISSION-001, refined by MISSION-002; decisions in [DECISIONS.md](DECISIONS.md), D-001 to D-006). This document describes the architecture: what is established, what is deliberately absent, and what is still open.
+> **Status:** Accepted (MISSION-001, refined by MISSION-002, MISSION-003, and Phase 3 workflow integration; decisions in [DECISIONS.md](DECISIONS.md), D-001 to D-007). This document describes the architecture: what is established, what is deliberately absent, and what is still open.
 > **Scope:** this document specifies. There is no runtime or code associated with it.
 > **Entry point for agents:** [AGENTS.md](AGENTS.md) · **Manifest:** [harness/harness.yaml](harness/harness.yaml)
 
@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|
 | Mission and report format, evidence standard, agent conduct | [MISSION_STANDARD.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/MISSION_STANDARD.md) | Application to engineering missions; persisted records under `harness/missions/` and `harness/reports/` |
 | How a derived harness is structured, its manifest, procedures, validation | [HARNESS_STANDARD.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/HARNESS_STANDARD.md) | This harness's own manifest and structure |
-| How tools are described when they exist | [TOOL_CONTRACTS.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/TOOL_CONTRACTS.md) | `env-check` Tool Contract at [harness/tools/env-check.yaml](harness/tools/env-check.yaml), code at [tools/](tools/) (MISSION-002) |
+| How tools are described when they exist | [TOOL_CONTRACTS.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/TOOL_CONTRACTS.md) | `env-check` ([harness/tools/env-check.yaml](harness/tools/env-check.yaml)) and `verify` ([harness/tools/verify.yaml](harness/tools/verify.yaml)) Tool Contracts, code at [tools/](tools/) (MISSION-002, MISSION-003) |
 | Risk levels, permission rules, fail-closed, credentials by reference | Core [ARCHITECTURE.md](https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/ARCHITECTURE.md), section 6 | Hardened rules of this repository, if any (entry point, Rules and priority) |
 | Host capability discovery | Core CAPABILITIES.md, section 2 (Host Capability Check) | Statement of what foundation work needs (entry point, Tools) |
 | Decision governance and authority hierarchy | Core DECISIONS.md / D-031 | This harness's own decision register ([DECISIONS.md](DECISIONS.md)) |
@@ -56,7 +56,11 @@ Mission lifecycle (condensed from MISSION_STANDARD.md, section 8):
 8. Evaluate acceptance **and** rejection criteria; only then declare completion.
 9. Deliver the report with evidence, limitations and continuity state.
 
-**Engineering specialization of this cycle** (established by this mission, refined since): every mission that changes software must state how its result is objectively verified (tests, builds, linters, reproducible commands), and a verification that fails is treated as a defect to investigate, not as noise to bypass. Since MISSION-002 this cycle has concrete instruments: the [verify-environment](harness/procedures/verify-environment.md) and [prepare-environment](harness/procedures/prepare-environment.md) procedures and the `env-check` tool ([harness/tools/env-check.yaml](harness/tools/env-check.yaml)) give the "inspect real state" and "verify with evidence" steps a reproducible, machine-readable form.
+**Engineering specialization of this cycle** (established by MISSION-001, refined since): every mission that changes software must state how its result is objectively verified (tests, builds, linters, reproducible commands), and a verification that fails is treated as a defect to investigate, not as noise to bypass. Concrete instruments now support each stage:
+
+- **Environment readiness (Phase 1 / MISSION-002):** [verify-environment](harness/procedures/verify-environment.md), [prepare-environment](harness/procedures/prepare-environment.md), and `env-check` ([harness/tools/env-check.yaml](harness/tools/env-check.yaml)) give the "inspect real state" step a reproducible, machine-readable verdict.
+- **Engineering & quality capabilities (Phase 2 / MISSION-003):** `verify` ([harness/tools/verify.yaml](harness/tools/verify.yaml), configured via [project.json](project.json)) and the [investigation](harness/procedures/investigation.md), [testing](harness/procedures/testing.md), [debugging](harness/procedures/debugging.md), and [code-review](harness/procedures/code-review.md) procedures cover technical discovery, proportional verification, root-cause diagnosis, and diff auditing as integrated harness capabilities.
+- **Full-cycle orchestration (Phase 3, first component):** the Development Workflow at [harness/procedures/development.md](harness/procedures/development.md) orchestrates the complete software-development cycle from mission intake through discovery, planning, implementation, verification, debugging/recovery, re-verification, result review, delivery with continuity, and completion. It remains a declarative Markdown procedure — not a runtime or state machine — that sequences the Phase 1 and Phase 2 mechanisms above without duplicating them, while preserving direct invocation of individual procedures for narrow tasks.
 
 ## 4. Extension strategy
 
@@ -64,7 +68,7 @@ Capabilities are incorporated **without restructuring**, following HARNESS_STAND
 
 | Capability | Where it lives | Status |
 |---|---|---|
-| Engineering procedures | `harness/procedures/<id>.md` | **Active (MISSION-002, MISSION-003):** `prepare-environment`, `verify-environment`, `investigation`, `testing`, `debugging`, `code-review` |
+| Engineering procedures | `harness/procedures/<id>.md` | **Active (MISSION-002, MISSION-003, Phase 3):** `development` (full-cycle workflow orchestrator), `prepare-environment`, `verify-environment`, `investigation`, `testing`, `debugging`, `code-review` |
 | Engineering tools or validators beyond the host | `harness/tools/<id>.yaml` + code location of the harness's choice | **Active (MISSION-002, MISSION-003):** `env-check` (`tools/env-check.sh`), `verify` (`tools/verify`, configured via `project.json`) |
 | Rules too long for the entry point | `harness/policies/`, `harness/instructions/` | Not needed yet — `AGENTS.md` is still short |
 | Adapted mission/report templates | `harness/templates/` | Not needed yet — Core templates used as-is |
@@ -83,23 +87,34 @@ Current structure — every file has a purpose; optional directories are created
 ├── ARCHITECTURE.md                           # this document: architecture and decisions of the specialization layer
 ├── DECISIONS.md                              # decision register (official source for local decisions)
 ├── README.md                                 # human-facing overview; points agents to AGENTS.md
+├── project.json                              # declared verification checks consumed by tools/verify
 ├── tools/                                    # code of this harness's own tools (contracts live in harness/tools/)
 │   ├── env-check.sh                          # env-check tool: read-only environment readiness assessment (POSIX sh)
-│   └── env-check.test.sh                     # contract/behavior test suite for env-check
+│   ├── env-check.test.sh                     # contract/behavior test suite for env-check
+│   ├── verify                                # verify tool: declared project check runner (Python 3 stdlib)
+│   └── verify.test.py                        # contract/behavior test suite for verify
 └── harness/
     ├── harness.yaml                          # manifest: identity + pinned inheritance from the Core
     ├── procedures/
+    │   ├── code-review.md                    # procedure: objective diff review for bugs, regressions, and contract breaks
+    │   ├── debugging.md                      # procedure: root-cause investigation, fix, regression test, re-verification
+    │   ├── development.md                    # procedure: full-cycle development workflow orchestrating the mechanisms here
+    │   ├── investigation.md                  # procedure: read-only technical discovery separating facts from hypotheses
     │   ├── prepare-environment.md            # procedure: prepare a project environment until it verifies READY
+    │   ├── testing.md                        # procedure: proportional test selection, execution, and evidence reporting
     │   └── verify-environment.md             # procedure: verify readiness by running and interpreting env-check
     ├── tools/
-    │   └── env-check.yaml                    # Tool Contract of env-check (tool-contract/0.1, schema-validated)
+    │   ├── env-check.yaml                    # Tool Contract of env-check (tool-contract/0.1, schema-validated)
+    │   └── verify.yaml                       # Tool Contract of verify (tool-contract/0.1, schema-validated)
     ├── missions/
     │   ├── MISSION-001-foundation.md         # persistent record of the founding mission
-    │   └── MISSION-002-engineering-tooling.md# persistent record of the first operational capability
+    │   ├── MISSION-002-engineering-tooling.md# persistent record of the first operational capability
+    │   └── MISSION-003-engineering-capabilities.md
     └── reports/
         ├── MISSION-001-foundation-report.md  # report, evidence and continuity state
         ├── MISSION-001-integration-report.md # integration into main (PRs #1/#2)
-        └── MISSION-002-engineering-tooling-report.md
+        ├── MISSION-002-engineering-tooling-report.md
+        └── MISSION-003-engineering-capabilities-report.md
 ```
 
 Convention for tool code (DECISIONS.md, D-006): `harness/tools/` holds contracts; `tools/` holds the code they point to. Deliberately absent until justified: `harness/policies/`, `harness/instructions/`, `harness/templates/` (see section 4). No CI, no database, no external services (inherited posture: Core D-002, D-010, D-011; validators are installed outside the repository, Core D-033).
@@ -131,7 +146,7 @@ Reports must contain a continuity state (where work stopped, what is pending, wh
 - **Mission-level verification:** every mission defines verifiable acceptance criteria with evidence (`command`, `file`, `reference`, `observation`, `decision` — inherited Mission Standard, sections 4–5). Work is complete when the criteria are met with evidence, not when editing stops.
 - **Rejection criteria** (standard list inherited: MISSION_STANDARD.md, section 4.1) plus domain-specific ones recorded in the entry point (declare success without evidence; unpinned inheritance; duplicated or contradicted Core content; documenting capabilities as implemented when they are not).
 - **Tool contract validation:** every `harness/tools/*.yaml` is validated against the pinned Core tool-contract schema (commands in section 9). A failure is a defect in the contract — never bypassed.
-- **Tool behavior tests:** `tools/env-check.test.sh` validates the env-check implementation against its contract (envelope semantics, exit codes, negative and invalid-input scenarios). It must exit 0; failures are defects to fix. The contract's `examples` are executed by the suite — "examples are tests" (inherited; TOOL_CONTRACTS.md, section 10).
+- **Tool behavior tests:** `tools/env-check.test.sh` and `python3 tools/verify.test.py` validate the `env-check` and `verify` implementations against their contracts (envelope semantics, exit codes, negative and invalid-input scenarios). Both suites must exit 0; failures are defects to fix. The contracts' `examples` are executed by the suites — "examples are tests" (inherited; TOOL_CONTRACTS.md, section 10).
 - **Consistency checks** for documentation changes: links to local files resolve; local documents do not duplicate or contradict the pinned Core standards (checked by review during missions; recorded in reports).
 
 ## 9. Validation commands
@@ -150,13 +165,15 @@ check-jsonschema --schemafile <path-or-URL-to-pinned-ref>/schemas/harness.schema
 check-jsonschema --schemafile <path-or-URL-to-pinned-ref>/schemas/tool-contract.schema.json harness/tools/*.yaml
 # tool behavior (contract examples are tests; TOOL_CONTRACTS.md, section 10):
 tools/env-check.test.sh
+python3 tools/verify.test.py
+tools/verify --path . --dry-run --json
 ```
 
 `<path-or-URL-to-pinned-ref>` points to the Harness Core checkout/commit declared in `extends.ref` (`f734ee80dbc5b07210ff17324132cc060c67124f`), for example a local clone with that commit checked out, or `https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/schemas/harness.schema.json` rendered to a local file. MISSION-001 validated this manifest exactly this way (see the mission report for evidence).
 
 ## 10. Known limitations of the foundation
 
-- The specialization layer is intentionally thin: engineering procedures, tool manifests, policies and adapted templates do not exist yet (section 4). The harness currently enables disciplined engineering work through the inherited standards alone.
+- The specialization layer grows incrementally: environment and quality tools (`env-check`, `verify`), focused engineering procedures, and the full-cycle `development` workflow exist today (section 4), while `harness/policies/`, `harness/instructions/`, `harness/templates/`, and the six remaining planned Phase 3 components (Mission Template, Project Discovery, Execution Rules, Recovery Workflow, Delivery Template, Continuity Mechanism) are not implemented yet.
 - The inheritance reference has no Core tag yet; the pin is a commit hash with an explicit migration path (first Core tag → recorded decision; Core limitation L-4).
 - Structural conformance is proven; real-world effectiveness (achieving outcomes with less human intervention) can only be demonstrated by using the harness on real missions (inherited; Core D-030, L-7).
 
@@ -169,7 +186,7 @@ tools/env-check.test.sh
 - The manifest of this harness validates against the pinned Core schema (evidence in the MISSION-001 report).
 - MISSION-002 (issued in chat on 2026-12-04) added the first operational capability; the `env-check` tool contract validates against the pinned tool-contract schema and its test suite passes (17 test groups, 50 assertions; evidence in the MISSION-002 report).
 
-**Decisions established by this mission:** D-001 to D-005 in [DECISIONS.md](DECISIONS.md). **By MISSION-002:** D-006.
+**Decisions established by this mission:** D-001 to D-005 in [DECISIONS.md](DECISIONS.md). **By MISSION-002:** D-006. **By MISSION-003:** D-007.
 
 **Assumptions (not yet verified by use):**
 - The owner (`gabielrtxofc-coder`) maintains this harness and will issue subsequent missions.
@@ -179,4 +196,4 @@ tools/env-check.test.sh
 - **Q-1 — Core tag.** When the owner authorizes the first Core tag (Core limitation L-4), should this harness's pin move to it? (Recorded decision required; D-002.)
 - **Q-2 — Canonical consumption model.** Extend-by-reference from a project harness, or instantiation of this template inside a project repository? Settle with the first real project and record the decision.
 - **Q-3 — License.** This repository has no license file (the Core is MIT, Core D-021). Owner decision.
-- **Q-4 — Next capability.** ~~Which specialized engineering capability should MISSION-002 implement?~~ **Resolved (2026-12-04):** the owner issued MISSION-002 for the environment procedures and the first tool contract; delivered. The next capability decision (testing/verification playbooks, code review, debugging, investigation) is open for a future mission.
+- **Q-4 — Next capability.** ~~Which specialized engineering capability should MISSION-002 implement?~~ **Resolved (2026-12-04 / 2026-12-05):** MISSION-002 delivered environment procedures and `env-check`; MISSION-003 delivered `verify` and the Phase 2 procedures (`testing`, `debugging`, `code-review`, `investigation`); Phase 3 opened with the full-cycle [development](harness/procedures/development.md) workflow. Sequencing of the remaining six Phase 3 components stays for future missions.
