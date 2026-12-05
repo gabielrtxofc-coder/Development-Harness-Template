@@ -123,11 +123,11 @@ expect_code "T04a missing target exits 1" 1
 expect "T04b missing target -> NOT_FOUND" "error.code" "NOT_FOUND"
 expect "T04c missing target path recorded" "error.details.path" "$TMP/does-not-exist"
 
-# T05 file as target -> INVALID_INPUT, exit 2
+# T05 file as target -> env-check/TARGET_NOT_DIRECTORY (maps_to INVALID_INPUT), exit 2
 printf 'x' >"$TMP/plainfile"
 run_tool --path "$TMP/plainfile"
 expect_code "T05a file-as-target exits 2" 2
-expect "T05b file-as-target -> INVALID_INPUT" "error.code" "INVALID_INPUT"
+expect "T05b file-as-target -> env-check/TARGET_NOT_DIRECTORY" "error.code" "env-check/TARGET_NOT_DIRECTORY"
 
 # T06 control characters in path -> INVALID_INPUT, exit 2
 run_tool --path "$TMP/$(printf 'bad\tpath')"
@@ -159,6 +159,7 @@ expect "T09d meta.tool" "meta.tool" "env-check"
 expect "T09e meta.operation" "meta.operation" "check"
 expect "T09f envelope keys complete" "@keys" "data,error,evidence,meta,ok,warnings"
 expect "T09g evidence[0].type" "evidence.0.type" "command"
+expect "T09h evidence[0].ref uses valid CLI command" "evidence.0.ref" "tools/env-check.sh --path $F_REPO"
 
 # T10 node project without node in PATH -> not ready, ok:true, exit 0
 env PATH="$BIN_NO_PY" "$TOOL" --path "$F_NODE" >"$OUT" 2>"$ERR"; printf '%s' "$?" >"$CODE"
@@ -195,6 +196,10 @@ expect "T14c ex1 -> data.ready:true on this repository" "data.ready" "true"
 run_tool --path "$TMP/definitely-missing-target"
 expect_code "T14d ex2 missing-target exits 1" 1
 expect "T14e ex2 -> error.code NOT_FOUND" "error.code" "NOT_FOUND"
+# ex3 "not-ready-fail-flag": --fail-on-unready on unready project -> ok:false PRECONDITION_FAILED
+env PATH="$BIN_NO_PY" "$TOOL" --path "$F_NODE" --fail-on-unready >"$OUT" 2>"$ERR"; printf '%s' "$?" >"$CODE"
+expect_code "T14f ex3 not-ready-fail-flag exits 1" 1
+expect "T14g ex3 -> error.code PRECONDITION_FAILED" "error.code" "PRECONDITION_FAILED"
 
 # T15 this repository: no language manifests detected, harness files present
 run_tool --path "$here/.."

@@ -168,8 +168,10 @@ if [ ! -e "$target" ]; then
         "{\"path\":\"$(json_str "$target")\"}" 0 1
 fi
 if [ ! -d "$target" ]; then
-    emit_usage_error "target path is not a directory: $target" "Pass the repository directory as --path." \
-        "{\"argument\":\"$(json_str "$target")\"}"
+    emit_error "env-check/TARGET_NOT_DIRECTORY" \
+        "target path is not a directory: $target" \
+        "Pass the repository directory as --path." \
+        "{\"argument\":\"$(json_str "$target")\"}" 0 2
 fi
 
 # ------------------------------------------------------------------ checks ---
@@ -224,7 +226,15 @@ else
     add_check "tool:git" error fail "git not found in PATH (required for version control work)"
 fi
 
-if git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+run_git_worktree_check() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 30 git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1
+    else
+        git -C "$target" rev-parse --is-inside-work-tree >/dev/null 2>&1
+    fi
+}
+
+if run_git_worktree_check; then
     add_check "git-repo" warn pass "target is inside a git work tree"
 else
     add_check "git-repo" warn fail "target is not inside a git work tree (project may not be under version control yet)"
@@ -358,7 +368,7 @@ else
 fi
 
 ev_summary="assessed $target: $((n_pass + n_fail_error + n_warn)) checks ($n_fail_error failed at error level, $n_warn warning(s))"
-ev_ref="env-check check --path $(json_str "$target")"
+ev_ref="tools/env-check.sh --path $(json_str "$target")"
 
 if [ "$fail_on_unready" = 1 ] && [ "$n_fail_error" -gt 0 ]; then
     emit_error "PRECONDITION_FAILED" \

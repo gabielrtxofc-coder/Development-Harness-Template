@@ -1,0 +1,177 @@
+# Tool contract: verify (tool-contract/0.1).
+# Code: tools/verify (Python 3 stdlib). Tests: tools/verify.test.py.
+# Reference: TOOL_CONTRACTS.md at the pinned Core ref (see harness/harness.yaml).
+# Schema validation: see ARCHITECTURE.md, section 9.
+
+contract: tool-contract/0.1
+id: verify
+name: Project Verifier
+version: 0.1.0
+kind: tool
+provided_by: functional:development-harness-template
+summary: Executes declared project verification checks (tests, builds, linters, static checks) from project.json and reports structured JSON results with security and resource limits.
+description: >
+  Project verification runner. Reads a minimal project.json configuration inside
+  the workspace and runs declared checks directly via structured argv (no shell),
+  enforcing per-check timeouts with full process-group termination (SIGTERM ->
+  grace poll -> SIGKILL), workspace/symlink path boundary checks, output size
+  caps, and sensitive env/output redaction. Supports --dry-run to validate
+  configuration and preview planned commands without executing them.
+  Security model & fail-closed trust boundary: project.json contains executable
+  instructions and is never trusted to self-authorize. This tool does NOT
+  provide OS-level sandboxing or containerization, and host.shell does NOT
+  imply host.sandbox or host.approval. Spawned subprocesses inherit all
+  filesystem, process, and network permissions granted by the host sandbox
+  (or by the host OS user when no sandbox is present). Per TOOL_CONTRACTS.md,
+  permissions.requires_approval: [verify] means the verify operation ALWAYS
+  requires host-enforced human approval before executing declared commands.
+  Because plain CLI invocation has no verifiable host channel to prove either
+  OS isolation or human approval, tools/verify ignores caller-controlled env
+  vars (such as HARNESS_SANDBOX or HARNESS_VERIFY_EXEC_MODE), provides no
+  self-approval CLI flag, and fails closed with APPROVAL_REQUIRED on non-dry-run
+  CLI invocations. --dry-run never executes commands and never counts as approval.
+operations:
+  - name: verify
+    summary: Validate project.json and run (or dry-run) the selected verification checks.
+    risk: execute
+    idempotent: true
+    input:
+      type: object
+      properties:
+        path:
+          type: string
+          description: Workspace root directory (CLI --path, default current directory).
+        config:
+          type: string
+          description: Path to project.json inside the workspace (CLI --config, default <path>/project.json).
+        check:
+          type: array
+          items:
+            type: string
+          description: Run only checks with matching id (CLI --check, repeatable).
+        kind:
+          type: array
+          items:
+            type: string
+            enum: [test, build, lint, static, custom]
+          description: Run only checks of matching kind (CLI --kind, repeatable).
+        dry_run:
+          type: boolean
+          description: Validate config and report planned checks with status not_run without executing them (CLI --dry-run). Does not count as execution approval.
+        timeout:
+          type: number
+          description: Override timeout in seconds for all checks (CLI --timeout, max 600).
+        max_output_bytes:
+          type: integer
+          description: Max captured bytes per stream (stdout/stderr) per check (CLI --max-output-bytes, default 65536, max 1048576).
+        fail_fast:
+          type: boolean
+          description: Stop executing remaining checks after the first failure (CLI --fail-fast).
+      additionalProperties: false
+    output:
+      type: object
+      description: Overall verification status, summary counts, and per-check results.
+      properties:
+        status:
+          type: string
+          enum: [passed, failed, dry_run]
+        dry_run:
+          type: boolean
+        project:
+          type: [string, "null"]
+        workspace:
+          type: string
+        config:
+          type: string
+        summary:
+          type: object
+          properties:
+            total: { type: integer }
+            passed: { type: integer }
+            failed: { type: integer }
+            timed_out: { type: integer }
+            error: { type: integer }
+            not_run: { type: integer }
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              kind: { type: string }
+              status:
+                type: string
+                enum: [passed, failed, timed_out, error, not_run]
+              exit_code: { type: [integer, "null"] }
+              duration_ms: { type: integer }
+              command:
+                type: array
+                items: { type: string }
+              cwd: { type: string }
+              stdout: { type: string }
+              stderr: { type: string }
+              truncated: { type: boolean }
+              reason: { type: [string, "null"] }
+    side_effects:
+      - "Executes declared project commands inside the workspace (none in --dry-run)."
+    evidence: [command]
+interfaces:
+  cli:
+    command: tools/verify
+    invocation: "tools/verify [--path DIR] [--config FILE] [--check ID]... [--kind KIND]... [--dry-run] [--timeout SECONDS] [--max-output-bytes BYTES] [--fail-fast] [--json] [--help] [--version]"
+    output: json
+requirements:
+  runtime: [{ name: python3, version: ">=3.10 (stdlib only)" }]
+  os: [linux, macos]
+  host_capabilities: [host.shell]
+  network: none
+  network_hosts: []
+  credentials: []
+permissions:
+  filesystem:
+    read:
+      - "${workspace}/** (tools/verify itself: reads project.json and resolves workspace paths)"
+      - "* (subprocesses: inherit all read paths permitted by the host sandbox, or by the host OS user when no sandbox is present)"
+    write:
+      - "* (subprocesses: inherit all write paths permitted by the host sandbox, or by the host OS user when no sandbox is present; tools/verify itself writes nothing)"
+  process:
+    spawns: true
+    commands:
+      - "Declared argv commands from project.json (executed directly with shell=False, sanitized env, and full process-group timeout SIGTERM -> SIGKILL)"
+  network: { egress: any }
+  external_effects:
+    - "Depends on declared commands in project.json; tools/verify itself produces no external effects."
+  max_risk: execute
+  requires_approval: [verify]
+compatibility:
+  hosts: [any-with-python3]
+  os: [linux, macos]
+  tested_on:
+    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — 43/43 assertions passed on 2026-12-04 (MISSION-003-FIX-3)"
+  known_issues:
+    - "Does not provide OS-level sandboxing; spawned commands inherit host sandbox permissions (or host OS user permissions when no sandbox is present). Because plain CLI invocation provides no verifiable host approval or sandbox channel, non-dry-run CLI runs fail closed with APPROVAL_REQUIRED."
+limits:
+  timeout_default_s: 60
+  scope: "tools/verify validates config, cwd, and relative command[0] against workspace realpath, max timeout 600s, max output 1MiB/stream. Subprocesses are NOT isolated by tools/verify; non-dry-run CLI runs fail closed with APPROVAL_REQUIRED."
+errors:
+  - code: verify/CHECKS_FAILED
+    maps_to: PRECONDITION_FAILED
+    description: One or more declared checks failed, timed out, or errored.
+  - code: verify/PATH_ESCAPE
+    maps_to: INVALID_INPUT
+    description: A configured config path, cwd, or relative command path resolves outside the workspace (including via symlinks).
+license:
+  spdx: MIT
+  origin: "https://github.com/gabielrtxofc-coder/Development-Harness-Template"
+owner: gabielrtxofc-coder
+docs: "tools/verify --help; harness/procedures/testing.md"
+examples:
+  - name: dry-run-repo
+    command: "tools/verify --path . --dry-run --json"
+    expects: "exit 0; envelope ok:true; data.status=dry_run; all checks status=not_run; meta.tool=verify"
+  - name: missing-config
+    command: "tools/verify --path <dir-without-project-json>"
+    expects: "exit 1; envelope ok:false; error.code=NOT_FOUND"
+  - name: fail-closed-cli
+    command: "tools/verify --path . --json"
+    expects: "exit 1; envelope ok:false; error.code=APPROVAL_REQUIRED (plain CLI has no verifiable host approval channel)"
