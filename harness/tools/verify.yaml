@@ -17,14 +17,18 @@ description: >
   grace poll -> SIGKILL), workspace/symlink path boundary checks, output size
   caps, and sensitive env/output redaction. Supports --dry-run to validate
   configuration and preview planned commands without executing them.
-  Security model & precondition: project.json contains executable instructions
-  and must be treated as trusted only when its origin has been verified. This
-  tool does NOT provide OS-level sandboxing or containerization; spawned
-  commands inherit the host user's OS filesystem, process, and network
-  permissions (relying on the host sandbox for OS isolation). If the host
-  environment does not provide adequate isolation, inspect commands with
-  --dry-run and require human approval before executing an untrusted
-  project.json.
+  Security model & fail-closed gate: project.json contains executable
+  instructions and is never trusted to self-authorize. This tool does NOT
+  provide OS-level sandboxing or containerization, and host.shell does NOT
+  imply host.sandbox or host.approval. Spawned subprocesses inherit all
+  filesystem, process, and network permissions granted by the host sandbox
+  (or by the host OS user when no sandbox is present). For non-dry-run
+  execution, tools/verify enforces a fail-closed gate and exits with
+  APPROVAL_REQUIRED unless either: (1) the host asserts OS-level filesystem
+  and network isolation via HARNESS_SANDBOX=1 or HARNESS_VERIFY_EXEC_MODE=sandbox,
+  or (2) explicit human/host approval is passed via --approved or
+  HARNESS_VERIFY_EXEC_MODE=approved. --dry-run never executes commands and
+  never counts as approval.
 operations:
   - name: verify
     summary: Validate project.json and run (or dry-run) the selected verification checks.
@@ -52,7 +56,10 @@ operations:
           description: Run only checks of matching kind (CLI --kind, repeatable).
         dry_run:
           type: boolean
-          description: Validate config and report planned checks with status not_run without executing them (CLI --dry-run).
+          description: Validate config and report planned checks with status not_run without executing them (CLI --dry-run). Does not count as execution approval.
+        approved:
+          type: boolean
+          description: Explicitly authorize execution after human/mission approval when no host OS sandbox is asserted (CLI --approved).
         timeout:
           type: number
           description: Override timeout in seconds for all checks (CLI --timeout, max 600).
@@ -113,7 +120,7 @@ operations:
 interfaces:
   cli:
     command: tools/verify
-    invocation: "tools/verify [--path DIR] [--config FILE] [--check ID]... [--kind KIND]... [--dry-run] [--timeout SECONDS] [--max-output-bytes BYTES] [--fail-fast] [--json] [--help] [--version]"
+    invocation: "tools/verify [--path DIR] [--config FILE] [--check ID]... [--kind KIND]... [--dry-run] [--approved] [--timeout SECONDS] [--max-output-bytes BYTES] [--fail-fast] [--json] [--help] [--version]"
     output: json
 requirements:
   runtime: [{ name: python3, version: ">=3.10 (stdlib only)" }]
@@ -125,10 +132,10 @@ requirements:
 permissions:
   filesystem:
     read:
-      - "${workspace}/**"
-      - "<inherited by declared commands per host sandbox>"
+      - "${workspace}/** (tools/verify itself: reads project.json and resolves workspace paths)"
+      - "* (subprocesses: inherit all read paths permitted by the host sandbox, or by the host OS user when no sandbox is present)"
     write:
-      - "${workspace}/** (inherited by declared commands; tools/verify itself writes nothing)"
+      - "* (subprocesses: inherit all write paths permitted by the host sandbox, or by the host OS user when no sandbox is present; tools/verify itself writes nothing)"
   process:
     spawns: true
     commands:
@@ -137,18 +144,17 @@ permissions:
   external_effects:
     - "Depends on declared commands in project.json; tools/verify itself produces no external effects."
   max_risk: execute
-  requires_approval:
-    - "Executing an untrusted or unverified project.json when the host environment does not provide OS-level sandbox isolation (use --dry-run first to inspect)."
+  requires_approval: [verify]
 compatibility:
   hosts: [any-with-python3]
   os: [linux, macos]
   tested_on:
-    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — 38/38 assertions passed on 2026-12-04 (MISSION-003-FIX)"
+    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — 43/43 assertions passed on 2026-12-04 (MISSION-003-FIX-2)"
   known_issues:
-    - "Does not provide OS-level sandboxing; spawned commands inherit host filesystem and network permissions. Rely on the host sandbox for isolation, and treat project.json as executable code whose origin must be verified."
+    - "Does not provide OS-level sandboxing; spawned commands inherit host sandbox permissions (or host OS user permissions when no sandbox is present). Fails closed with APPROVAL_REQUIRED unless HARNESS_SANDBOX=1 / HARNESS_VERIFY_EXEC_MODE=sandbox or --approved / HARNESS_VERIFY_EXEC_MODE=approved is provided."
 limits:
   timeout_default_s: 60
-  scope: "Workspace root verified via realpath for config, cwd, and relative command[0]; max timeout 600s; max output capture 1MiB per stream per check. Does not isolate OS-level filesystem or network access of spawned commands."
+  scope: "tools/verify validates config, cwd, and relative command[0] against workspace realpath, max timeout 600s, max output 1MiB/stream. Subprocesses are NOT isolated by tools/verify; fail-closed gate requires host sandbox signal or explicit --approved."
 errors:
   - code: verify/CHECKS_FAILED
     maps_to: PRECONDITION_FAILED
@@ -169,5 +175,5 @@ examples:
     command: "tools/verify --path <dir-without-project-json>"
     expects: "exit 1; envelope ok:false; error.code=NOT_FOUND"
   - name: run-repo-checks
-    command: "tools/verify --path . --json"
+    command: "HARNESS_SANDBOX=1 tools/verify --path . --json"
     expects: "exit 0; envelope ok:true; data.status=passed; data.summary.failed=0"

@@ -22,15 +22,22 @@ branch: "arena/1056b10c-development-harness-template"
 ## 2. Verification & Test Evidence
 
 - `tools/verify --path . --dry-run --json`: exit `0`, `ok: true`, `data.status: "dry_run"`, 2 checks planned (`not_run`).
-- `tools/verify --path . --json`: exit `0`, `ok: true`, `data.status: "passed"`:
+- `HARNESS_SANDBOX=1 tools/verify --path . --json`: exit `0`, `ok: true`, `data.status: "passed"` (**96 total assertions passed, 0 failed**; prior MISSION-003-FIX total was `53 + 38 = 91`):
   - `env-check-tests` (`tools/env-check.test.sh`): **53 passed, 0 failed** (17 test groups).
-  - `verify-tests` (`python3 tools/verify.test.py`): **38 passed, 0 failed** (17 test groups, including `T11d`/`T11e` verifying that a grandchild process ignoring `SIGTERM` is killed via `SIGKILL` even when the leader process exits cleanly on `SIGTERM`).
-- **Schema validation (MISSION-003-FIX):** Validated `harness/tools/verify.yaml` and `harness/tools/env-check.yaml` against the pinned Harness Core `tool-contract.schema.json` (`f734ee80dbc5b07210ff17324132cc060c67124f`) using `check-jsonschema 0.40.0` (installed outside the repository in `~/.venvs/harness-validate`): **exit 0 (`ok -- validation done`)**.
+  - `verify-tests` (`python3 tools/verify.test.py`): **43 passed, 0 failed** (18 test groups, including `T11d`/`T11e` for SIGTERM-ignoring descendants and `T18a`–`T18e` for the fail-closed execution gate).
+- `tools/verify --path . --json` (without `HARNESS_SANDBOX=1` or `--approved`): exit `1`, `ok: false`, `error.code: "APPROVAL_REQUIRED"` (fail-closed behavior confirmed).
+- **Schema validation (MISSION-003-FIX & MISSION-003-FIX-2):** Validated `harness/tools/verify.yaml` and `harness/tools/env-check.yaml` against the pinned Harness Core `tool-contract.schema.json` (`f734ee80dbc5b07210ff17324132cc060c67124f`) using `check-jsonschema 0.40.0` (installed outside the repository in `~/.venvs/harness-validate`): **exit 0 (`ok -- validation done`)**.
 
 ## 2.1. MISSION-003-FIX Audit Corrections
 
-1. **Full process-group termination (`tools/verify`, `tools/verify.test.py`):** Replaced leader-only `proc.wait()` check with `pgid_alive(pgid)` + `terminate_process_group(proc, pgid, KILL_GRACE_S)`, which polls `os.killpg(pgid, 0)` during the grace window and escalates to `SIGKILL` for the entire group if any descendant remains alive, even if the leader exited on `SIGTERM`. Covered by regression tests `T11d`/`T11e`.
-2. **Accurate permissions contract (`harness/tools/verify.yaml`):** Removed inaccurate `write: []` and `network: { egress: none }` claims; declared that spawned commands inherit host filesystem/network permissions, documented `project.json` as executable code whose origin must be verified, and added explicit `requires_approval` condition when running untrusted `project.json` without OS-level host sandbox isolation. Also corrected `errors[0].maps_to` from `EXECUTION_FAILED` to `PRECONDITION_FAILED` to satisfy the pinned Core schema.
+1. **Full process-group termination (`tools/verify`, `tools/verify.test.py`):** Replaced leader-only `proc.wait()` check with `pgid_alive(pgid)` + `terminate_process_group(proc, pgid, KILL_GRACE_S)`, which polls `os.killpg(pgid, 0)` during the grace window and escalates to `SIGKILL` for the entire group if any descendant remains alive, even if the leader exited on `SIGTERM`. Covered by regression tests `T11d`/`T11e` (53 + 38 = 91 assertions at that commit).
+2. **Accurate permissions contract (`harness/tools/verify.yaml`):** Corrected `errors[0].maps_to` from `EXECUTION_FAILED` to `PRECONDITION_FAILED` and removed inaccurate `write: []` / `network: { egress: none }` claims.
+
+## 2.2. MISSION-003-FIX-2 Security & Permissions Contract Alignment
+
+1. **Filesystem permissions differentiation (`harness/tools/verify.yaml`):** Explicitly separated `tools/verify` itself (reads `project.json` and resolves workspace paths; writes nothing) from spawned subprocesses (`*`, inheriting all read/write paths permitted by the host sandbox, or by the host OS user when no sandbox is present).
+2. **Fail-closed execution gate (`tools/verify`, `tools/verify.test.py`):** Non-dry-run execution now refuses to run (`exit 1`, `APPROVAL_REQUIRED`) unless either: (a) the host asserts OS-level filesystem and network isolation via `HARNESS_SANDBOX=1` or `HARNESS_VERIFY_EXEC_MODE=sandbox`, or (b) explicit human/host approval is passed via `--approved` or `HARNESS_VERIFY_EXEC_MODE=approved`. `--dry-run` never executes commands and never counts as approval; self-declared trust fields in `project.json` are ignored.
+3. **Canonical `requires_approval` (`harness/tools/verify.yaml`):** Replaced natural-language prose with the canonical operation name `requires_approval: [verify]` per `tool-contract/0.1`, documenting host responsibilities without conflating `host.shell` with `host.sandbox` or `host.approval`. Covered by `T18a`–`T18e` (total: 53 + 43 = 96 assertions).
 
 ## 3. Operational Capability Exercises
 

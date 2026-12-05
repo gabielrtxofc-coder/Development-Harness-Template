@@ -50,8 +50,16 @@ def check(cond: bool, name: str, detail: str = "") -> None:
         bad(name, detail)
 
 
-def run_verify(args: list[str], extra_env: dict[str, str] | None = None) -> tuple[int, str, str, dict[str, Any] | None]:
+def run_verify(
+    args: list[str],
+    extra_env: dict[str, str] | None = None,
+    sandbox: bool = True,
+) -> tuple[int, str, str, dict[str, Any] | None]:
     env = os.environ.copy()
+    env.pop("HARNESS_SANDBOX", None)
+    env.pop("HARNESS_VERIFY_EXEC_MODE", None)
+    if sandbox:
+        env["HARNESS_SANDBOX"] = "1"
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
@@ -325,8 +333,36 @@ def main() -> int:
         )
 
         # T17 contract example 1: dry-run on this repository
-        code, _, _, env = run_verify(["--path", str(REPO_ROOT), "--dry-run", "--json"])
+        code, _, _, env = run_verify(["--path", str(REPO_ROOT), "--dry-run", "--json"], sandbox=False)
         check(code == 0 and env is not None and env["ok"] is True and env["data"]["status"] == "dry_run", "T17 contract example: dry-run on this repo")
+
+        # T18 fail-closed execution gate (sandbox vs explicit approval vs untrusted config)
+        gate_marker = ws / "gate-ran.txt"
+        write_json(ws / "project.json", {
+            "name": "untrusted-demo",
+            "trusted": True,
+            "approved": True,
+            "checks": [
+                {"id": "touch", "kind": "custom", "command": [sys.executable, "-c", f"open({str(gate_marker)!r}, 'w').write('ran')"]}
+            ],
+        })
+        # T18a: no sandbox and no --approved -> fail-closed APPROVAL_REQUIRED, command NOT executed
+        code, _, _, env = run_verify(["--path", str(ws)], sandbox=False)
+        check(code == 1 and env is not None and env["ok"] is False and env["error"]["code"] == "APPROVAL_REQUIRED", "T18a fail-closed without sandbox or --approved -> APPROVAL_REQUIRED")
+        check(not gate_marker.exists(), "T18b untrusted project.json self-claim ignored and command not executed")
+
+        # T18c: --dry-run works without sandbox or approval and does not execute
+        code, _, _, env = run_verify(["--path", str(ws), "--dry-run"], sandbox=False)
+        check(code == 0 and env is not None and env["data"]["status"] == "dry_run" and not gate_marker.exists(), "T18c --dry-run inspects without executing or granting approval")
+
+        # T18d: execution allowed when host asserts sandbox isolation (HARNESS_SANDBOX=1)
+        code, _, _, env = run_verify(["--path", str(ws)], sandbox=True)
+        check(code == 0 and env is not None and env["data"]["status"] == "passed" and gate_marker.exists(), "T18d execution succeeds in host-isolated sandbox (HARNESS_SANDBOX=1)")
+        gate_marker.unlink()
+
+        # T18e: execution allowed without sandbox when explicit --approved is passed
+        code, _, _, env = run_verify(["--path", str(ws), "--approved"], sandbox=False)
+        check(code == 0 and env is not None and env["data"]["status"] == "passed" and gate_marker.exists(), "T18e execution succeeds with explicit --approved without sandbox")
 
     print(f"{PASS_COUNT} passed, {FAIL_COUNT} failed")
     return 0 if FAIL_COUNT == 0 else 1
