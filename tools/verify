@@ -469,6 +469,57 @@ def load_and_validate_config(
     return project_name, config_real, validated
 
 
+def pgid_alive(pgid: int) -> bool:
+    """Return True if at least one process in process group `pgid` still exists."""
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # EPERM means at least one process in the group exists.
+        return True
+
+
+def terminate_process_group(proc: subprocess.Popen[bytes], pgid: int, grace_s: float = KILL_GRACE_S) -> None:
+    """Reliably terminate an entire process group (SIGTERM -> grace poll -> SIGKILL).
+
+    Checks group liveness via os.killpg(pgid, 0) rather than relying solely on
+    proc.wait(), so descendants that ignore SIGTERM are still killed even if
+    the leader process exits immediately.
+    """
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+    grace_deadline = time.monotonic() + grace_s
+    while time.monotonic() < grace_deadline:
+        proc.poll()
+        if not pgid_alive(pgid):
+            break
+        time.sleep(0.05)
+
+    # Always escalate to SIGKILL if any process in the group is still alive.
+    if pgid_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        kill_deadline = time.monotonic() + 2.0
+        while time.monotonic() < kill_deadline:
+            proc.poll()
+            if not pgid_alive(pgid):
+                break
+            time.sleep(0.05)
+
+    # Reap the leader process without raising on race conditions.
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def run_check(check: dict[str, Any], max_output_bytes: int, env: dict[str, str]) -> dict[str, Any]:
     cid = check["id"]
     cmd = check["command"]
@@ -583,40 +634,14 @@ def run_check(check: dict[str, Any], max_output_bytes: int, env: dict[str, str])
                         stderr_trunc = True
 
         if timed_out:
-            # Terminate the entire process group (children included).
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                proc.wait(timeout=KILL_GRACE_S)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                try:
-                    proc.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    pass
+            terminate_process_group(proc, proc.pid, KILL_GRACE_S)
         else:
             remaining = max(0.0, deadline - time.monotonic())
             try:
                 proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    proc.wait(timeout=KILL_GRACE_S)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    proc.wait(timeout=2.0)
+                terminate_process_group(proc, proc.pid, KILL_GRACE_S)
     finally:
         sel.close()
         proc.stdout.close()

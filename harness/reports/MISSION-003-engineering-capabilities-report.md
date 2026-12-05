@@ -24,8 +24,13 @@ branch: "arena/1056b10c-development-harness-template"
 - `tools/verify --path . --dry-run --json`: exit `0`, `ok: true`, `data.status: "dry_run"`, 2 checks planned (`not_run`).
 - `tools/verify --path . --json`: exit `0`, `ok: true`, `data.status: "passed"`:
   - `env-check-tests` (`tools/env-check.test.sh`): **53 passed, 0 failed** (17 test groups).
-  - `verify-tests` (`python3 tools/verify.test.py`): **36 passed, 0 failed** (17 test groups covering valid/invalid configs, missing commands, real timeout & process-group kill of grandchild PIDs, `..`/absolute/symlink path escapes, output cap truncation, secret env stripping & output redaction, dry-run, JSON envelope shape, exit codes, reproducibility, contract examples).
-- **Schema validation note:** `check-jsonschema` is not pre-installed in this sandbox; `harness/tools/verify.yaml` and `harness/tools/env-check.yaml` follow `tool-contract/0.1` structure and were reviewed manually against `env-check.yaml`, but automated `check-jsonschema` execution against the pinned Core schema was **not verified** in this session.
+  - `verify-tests` (`python3 tools/verify.test.py`): **38 passed, 0 failed** (17 test groups, including `T11d`/`T11e` verifying that a grandchild process ignoring `SIGTERM` is killed via `SIGKILL` even when the leader process exits cleanly on `SIGTERM`).
+- **Schema validation (MISSION-003-FIX):** Validated `harness/tools/verify.yaml` and `harness/tools/env-check.yaml` against the pinned Harness Core `tool-contract.schema.json` (`f734ee80dbc5b07210ff17324132cc060c67124f`) using `check-jsonschema 0.40.0` (installed outside the repository in `~/.venvs/harness-validate`): **exit 0 (`ok -- validation done`)**.
+
+## 2.1. MISSION-003-FIX Audit Corrections
+
+1. **Full process-group termination (`tools/verify`, `tools/verify.test.py`):** Replaced leader-only `proc.wait()` check with `pgid_alive(pgid)` + `terminate_process_group(proc, pgid, KILL_GRACE_S)`, which polls `os.killpg(pgid, 0)` during the grace window and escalates to `SIGKILL` for the entire group if any descendant remains alive, even if the leader exited on `SIGTERM`. Covered by regression tests `T11d`/`T11e`.
+2. **Accurate permissions contract (`harness/tools/verify.yaml`):** Removed inaccurate `write: []` and `network: { egress: none }` claims; declared that spawned commands inherit host filesystem/network permissions, documented `project.json` as executable code whose origin must be verified, and added explicit `requires_approval` condition when running untrusted `project.json` without OS-level host sandbox isolation. Also corrected `errors[0].maps_to` from `EXECUTION_FAILED` to `PRECONDITION_FAILED` to satisfy the pinned Core schema.
 
 ## 3. Operational Capability Exercises
 
@@ -41,7 +46,7 @@ branch: "arena/1056b10c-development-harness-template"
 
 ## 4. Continuity State
 
-- **Completed:** All Phase 2 initial capabilities implemented, integrated, and tested locally on branch `arena/1056b10c-development-harness-template`.
-- **Uncommitted / unpushed:** Per mission rules, no `git commit`, `git push`, or PR merge was executed.
-- **Pending / unverified:** Run `check-jsonschema` against the pinned Core `tool-contract.schema.json` for `harness/tools/verify.yaml` and `harness/tools/env-check.yaml` in an environment with `check-jsonschema` installed; user authorization to commit/push/open PR.
-- **How to resume:** Review `git status` and `git diff`, run `tools/verify --path . --json`, and commit/push when authorized.
+- **Completed:** All Phase 2 initial capabilities and MISSION-003-FIX audit corrections implemented, schema-validated, and tested on branch `arena/1056b10c-development-harness-template`.
+- **Pending:** Independent re-audit of the branch and human decision on merge to `main`.
+- **Remaining limitations:** `tools/verify` does not provide OS-level sandboxing/containerization (relies on host sandbox for OS isolation); `project.json` must be treated as trusted only when its origin is verified.
+- **How to resume:** Run `tools/verify --path . --json` and `check-jsonschema --schemafile <pinned-core>/schemas/tool-contract.schema.json harness/tools/*.yaml`, then proceed with re-audit / merge decision.

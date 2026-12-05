@@ -13,12 +13,18 @@ summary: Executes declared project verification checks (tests, builds, linters, 
 description: >
   Project verification runner. Reads a minimal project.json configuration inside
   the workspace and runs declared checks directly via structured argv (no shell),
-  enforcing per-check timeouts with process-group termination, workspace/symlink
-  path boundary checks, output size caps, and secret/env redaction. Supports
-  --dry-run to validate configuration and preview checks without executing them.
-  Security boundary note: this tool does NOT provide OS-level sandboxing or
-  containerization; executed commands run with the host user's OS permissions
-  (relying on the host sandbox for OS isolation).
+  enforcing per-check timeouts with full process-group termination (SIGTERM ->
+  grace poll -> SIGKILL), workspace/symlink path boundary checks, output size
+  caps, and sensitive env/output redaction. Supports --dry-run to validate
+  configuration and preview planned commands without executing them.
+  Security model & precondition: project.json contains executable instructions
+  and must be treated as trusted only when its origin has been verified. This
+  tool does NOT provide OS-level sandboxing or containerization; spawned
+  commands inherit the host user's OS filesystem, process, and network
+  permissions (relying on the host sandbox for OS isolation). If the host
+  environment does not provide adequate isolation, inspect commands with
+  --dry-run and require human approval before executing an untrusted
+  project.json.
 operations:
   - name: verify
     summary: Validate project.json and run (or dry-run) the selected verification checks.
@@ -117,28 +123,35 @@ requirements:
   network_hosts: []
   credentials: []
 permissions:
-  filesystem: { read: ["${workspace}/**"], write: [] }
+  filesystem:
+    read:
+      - "${workspace}/**"
+      - "<inherited by declared commands per host sandbox>"
+    write:
+      - "${workspace}/** (inherited by declared commands; tools/verify itself writes nothing)"
   process:
     spawns: true
     commands:
-      - "Declared argv commands from project.json (executed directly with shell=False, sanitized env, process-group timeout)"
-  network: { egress: none }
-  external_effects: []
+      - "Declared argv commands from project.json (executed directly with shell=False, sanitized env, and full process-group timeout SIGTERM -> SIGKILL)"
+  network: { egress: any }
+  external_effects:
+    - "Depends on declared commands in project.json; tools/verify itself produces no external effects."
   max_risk: execute
-  requires_approval: []
+  requires_approval:
+    - "Executing an untrusted or unverified project.json when the host environment does not provide OS-level sandbox isolation (use --dry-run first to inspect)."
 compatibility:
   hosts: [any-with-python3]
   os: [linux, macos]
   tested_on:
-    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — see MISSION-003 report"
+    - "linux (Debian bookworm; python 3.11.2): tools/verify.test.py — 38/38 assertions passed on 2026-12-04 (MISSION-003-FIX)"
   known_issues:
-    - "Does not provide OS-level sandboxing; relies on the host sandbox for OS isolation."
+    - "Does not provide OS-level sandboxing; spawned commands inherit host filesystem and network permissions. Rely on the host sandbox for isolation, and treat project.json as executable code whose origin must be verified."
 limits:
   timeout_default_s: 60
-  scope: "Workspace root only (realpath-verified); max timeout 600s; max output capture 1MiB per stream per check."
+  scope: "Workspace root verified via realpath for config, cwd, and relative command[0]; max timeout 600s; max output capture 1MiB per stream per check. Does not isolate OS-level filesystem or network access of spawned commands."
 errors:
   - code: verify/CHECKS_FAILED
-    maps_to: EXECUTION_FAILED
+    maps_to: PRECONDITION_FAILED
     description: One or more declared checks failed, timed out, or errored.
   - code: verify/PATH_ESCAPE
     maps_to: INVALID_INPUT

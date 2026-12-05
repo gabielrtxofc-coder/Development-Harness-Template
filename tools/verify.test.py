@@ -211,6 +211,36 @@ def main() -> int:
         else:
             bad("T11c grandchild process terminated with process group", "pid file not written")
 
+        # T11d regression: leader exits cleanly on SIGTERM while grandchild ignores SIGTERM -> must still be SIGKILLed
+        pid_file_ign = ws / "grandchild_sigterm_ign.pid"
+        ign_script = ws / "spawn_sigterm_ign.py"
+        ign_script.write_text(
+            "import signal, subprocess, sys, time\n"
+            "def _exit_on_term(signum, frame):\n"
+            "    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, _exit_on_term)\n"
+            "p = subprocess.Popen([\n"
+            "    sys.executable, '-c',\n"
+            "    'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'\n"
+            "])\n"
+            f"open({str(pid_file_ign)!r}, 'w').write(str(p.pid))\n"
+            "time.sleep(60)\n",
+            encoding="utf-8",
+        )
+        write_json(ws / "project.json", {
+            "checks": [
+                {"id": "hang-sigterm-ign", "kind": "test", "command": [sys.executable, str(ign_script)], "timeout_s": 0.5}
+            ]
+        })
+        code, _, _, env = run_verify(["--path", str(ws)])
+        check(code == 1 and env is not None and env["data"]["checks"][0]["status"] == "timed_out", "T11d SIGTERM-ignoring grandchild -> exit 1, status=timed_out")
+        time.sleep(0.2)
+        if pid_file_ign.exists():
+            gc_ign_pid = int(pid_file_ign.read_text(encoding="utf-8").strip())
+            check(not pid_alive(gc_ign_pid), "T11e SIGTERM-ignoring grandchild killed via SIGKILL even after leader exited", f"pid {gc_ign_pid} still alive")
+        else:
+            bad("T11e SIGTERM-ignoring grandchild killed via SIGKILL even after leader exited", "pid file not written")
+
         # T12 path escape prevention (.. traversal and absolute cwd)
         write_json(ws / "project.json", {
             "checks": [{"id": "esc-dotdot", "command": [sys.executable, "-c", "print(1)"], "cwd": "../outside"}]
