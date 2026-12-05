@@ -4,13 +4,13 @@ summary: "Orchestrate a complete software-development mission from intake to del
 when_to_use: "When a mission requires the full development cycle — intake, discovery, planning, implementation, verification, correction, and delivery — rather than a single isolated procedure. For narrow tasks, use the specific procedure directly."
 risk: "external"
 inputs:
-  - "A mission stating objective, expected result, scope, constraints/permissions, and acceptance/rejection criteria (or a chat-issued mission to be interpreted per the inherited Mission Standard)."
-  - "Access to the target repository, its governing documents (AGENTS.md, ARCHITECTURE.md, DECISIONS.md), and the host capabilities the mission needs."
+  - "A mission stating objective, expected result, scope, constraints/permissions, and acceptance/rejection criteria (structured or interpreted via harness/templates/mission.md)."
+  - "Access to the target repository, its governing documents (AGENTS.md, ARCHITECTURE.md, DECISIONS.md, harness/policies/execution-rules.md), and the host capabilities the mission needs."
   - "The mission's authorization context: which risk levels and actions are permitted without further approval."
 outputs:
   - "Implemented changes aligned to the mission's expected result, within scope and permissions."
-  - "Verification evidence (commands, exit codes, counts) and an explicit statement of anything not verified."
-  - "A delivery record with limitations, pending work, and continuity state sufficient for another agent to resume."
+  - "Verification evidence (commands, exit codes, counts) evaluated as Approved, Failed, Not Executed, or Not Applicable."
+  - "A delivery record (harness/templates/delivery-report.md) with limitations, pending work, and continuity state (harness/procedures/continuity.md) sufficient for another agent to resume."
 checks:
   - "Every acceptance criterion was evaluated against evidence; no criterion was declared met without it."
   - "Every rejection criterion was checked; failures were investigated and corrected or reported, never bypassed."
@@ -22,7 +22,7 @@ checks:
 
 ## 1. Purpose and scope
 
-This workflow is the **central orchestrator of the full development cycle** (Phase 3, first component). It sequences the capabilities already established in Phases 1 and 2 into one autonomous process: receive a mission, investigate the real project, plan, implement, verify, correct, and deliver with evidence.
+This workflow is the **central orchestrator of the full development cycle** (Phase 3). It sequences the capabilities established across Phases 1, 2, and 3 into one autonomous process: receive a mission, discover the real project state, plan, implement under explicit execution rules, verify quality, recover from failures, deliver objective evidence, and preserve session continuity.
 
 It does **not** replace any existing procedure, tool, or inherited standard. It tells the agent **when** to invoke each mechanism and **how** to move between them. The detailed steps of each mechanism live in their own files — follow them there, do not re-implement them here.
 
@@ -37,13 +37,19 @@ Use this workflow when the mission spans more than one phase (for example, a fea
 | Entry point and rules | [AGENTS.md](../../AGENTS.md) | Read first; defines priority, tools, procedures, verification, and stop conditions |
 | Architecture and knowledge status | [ARCHITECTURE.md](../../ARCHITECTURE.md) | Context for decisions; separates verified facts from open questions |
 | Decision register | [DECISIONS.md](../../DECISIONS.md) | Binding local decisions; check before choosing an approach that touches them |
+| Execution rules | [harness/policies/execution-rules.md](../policies/execution-rules.md) | Normative policy on routine autonomy, scope, pre-existing work, files, dependencies, secrets, approvals, and escalation |
 | Manifest and pinned Core ref | [harness/harness.yaml](../harness.yaml) | Identity and inheritance; never move the pin without a recorded decision |
+| Mission template | [harness/templates/mission.md](../templates/mission.md) | Standard mission structure (`mission-standard/0.2`) plus partial/chat-mission intake triage |
+| Project discovery | [project-discovery.md](project-discovery.md) | Proportional pre-implementation baseline across Git, readiness, architecture, existing features, and tests |
 | Verify environment | [verify-environment.md](verify-environment.md) | Readiness verdict before starting or resuming work |
 | Prepare environment | [prepare-environment.md](prepare-environment.md) | Resolve a NOT READY environment within permissions, then re-verify |
-| Investigation | [investigation.md](investigation.md) | Map structure, contracts, and flows; separate facts from hypotheses |
+| Investigation | [investigation.md](investigation.md) | Deep subsystem/module structure, contracts, and call-flow analysis; separate facts from hypotheses |
 | Testing | [testing.md](testing.md) | Select, execute, and interpret tests proportional to risk |
-| Debugging | [debugging.md](debugging.md) | Reproduce, isolate root cause, fix, add regression test, re-verify |
+| Recovery workflow | [recovery.md](recovery.md) | Higher-level failure triage, 10-step recovery coordination, 8 failure playbooks, and loop breaker |
+| Debugging | [debugging.md](debugging.md) | Code-level minimal reproduction, root-cause isolation, fix, regression test, and re-verification |
 | Code review | [code-review.md](code-review.md) | Audit the final diff for defects, regressions, and contract breaks |
+| Delivery template | [harness/templates/delivery-report.md](../templates/delivery-report.md) | Standardized delivery format enforcing `Approved / Failed / Not Executed / Not Applicable` verdicts |
+| Continuity mechanism | [continuity.md](continuity.md) | Cross-session state recovery and handoff using [harness/missions/](../missions/), [harness/reports/](../reports/), and Git |
 | Environment Check tool | [harness/tools/env-check.yaml](../tools/env-check.yaml), code in [tools/env-check.sh](../../tools/env-check.sh) | Machine-readable readiness evidence; run per its contract |
 | Project Verifier tool | [harness/tools/verify.yaml](../tools/verify.yaml), code in [tools/verify](../../tools/verify), config in [project.json](../../project.json) | Declared checks with structured output; see §4.5 for its exact CLI semantics |
 | Missions and reports | [harness/missions/](../missions/), [harness/reports/](../reports/) | Persisted mission records and delivery evidence with continuity state |
@@ -54,24 +60,11 @@ Inherited standards (by reference at the pinned ref, never duplicated here): the
 
 The agent owns **how** to reach the mission's result inside the objective, scope, permissions, and criteria. The plan belongs to the agent; the human defines the destination and the limits.
 
-**The agent may, without asking:**
+Operational autonomy is governed in full by [harness/policies/execution-rules.md](../policies/execution-rules.md) — apply it throughout every step below:
 
-- Investigate the project and consult relevant sources on its own initiative.
-- Choose between compatible technical approaches and reorganize the strategy when new information arrives.
-- Divide the work internally and create tests or auxiliary resources the mission needs.
-- Execute authorized commands and verifications, correct problems, and update affected documentation.
-- Continue the correction loop while safe, justified progress is possible.
-
-**The agent must stop and escalate when:**
-
-- An action would exceed the granted permissions or risk levels.
-- There is material risk of data loss, production impact, external cost, or information exposure.
-- Two binding instructions conflict with no priority rule to resolve them.
-- The mission would require a significant scope, objective, or external-commitment change.
-- An irreversible or high-impact decision is not authorized.
-- Access, credentials, or information are missing and cannot be obtained safely.
-- After reasonable attempts, the agent remains blocked with no safe recovery path.
-- An architectural decision would conflict with the pinned Core specification, force forking or copying Core content, or change the inheritance model itself (see [AGENTS.md](../../AGENTS.md), "When to stop").
+- **Decide autonomously** (§2–§3 of `execution-rules.md`): technical approaches, internal task breakdown, proportional discovery/testing, root-cause recovery loops, and affected documentation updates inside scope and granted risk levels (`read`, `write-local`, authorized `execute`).
+- **Enforce workspace, file, dependency, and secret guardrails** (§4–§8 of `execution-rules.md`): stay inside scope, protect pre-existing Git changes, avoid speculative file/directory proliferation, prefer stdlib/host/existing packages before new dependencies, and reference credentials by name only (`RJ-1`).
+- **Stop and escalate immediately** (§9–§10 of `execution-rules.md` and [AGENTS.md](../../AGENTS.md), "When to stop"): whenever an action requires unauthorized permissions (`>= external`, ungranted Git publication, dependency installs, persistent/production changes), introduces material risk or scope change, hits an unresolvable conflict between binding rules, lacks indispensable access/information, conflicts with the pinned Core specification, or reaches a no-progress recovery loop ([recovery.md](recovery.md) §4).
 
 Permissions are enforced by the host (sandbox, credentials, approval channels), not by this text. This workflow never grants a permission the mission or the host did not grant. Never work around a denial silently — record it as a limitation.
 
@@ -105,29 +98,27 @@ flowchart TD
 
 ### 4.1 Mission intake
 
-Understand the mission before touching the project. Extract and confirm:
+Understand the mission before touching the project, using [harness/templates/mission.md](../templates/mission.md) as the structural reference (and as the authoring template whenever persisting a mission under `harness/missions/`). If resuming prior or interrupted work, reconcile existing session state first via [continuity.md](continuity.md) §2.
 
-- **Objective and motive** — what must change and why it matters.
-- **Expected result** — the behavior or artifact that must exist at the end.
-- **Scope and exclusions** — what is included and what is explicitly out.
-- **Constraints and permissions** — risk levels, allowed actions, and what requires approval.
-- **Acceptance and rejection criteria** — how success and failure will be judged.
-- **Risks and missing information** — what is unknown, risky, or dependent on other work.
+Extract and confirm:
 
-Handle ambiguity actively, not as a blocker: search the project and its records for the missing information first, then take reasonable decisions inside the authorized limits. Escalate only material ambiguity — a gap that would change the objective, scope, risk, or external commitment. Small gaps are the agent's to resolve.
+- **Objective and expected result** — what outcome must exist at the end and why it matters.
+- **Scope, exclusions, and context** — what is included, what is out of bounds, and relevant baseline references.
+- **Constraints, permissions, and delivery conditions** — allowed risk levels, prohibitions, and whether commits/pushes/report files are authorized.
+- **Acceptance criteria, rejection criteria, risks, and expected evidence** — how completion and failure will be verified objectively.
+
+When a mission is lightweight or omits fields, follow the **Agent Intake Assessment Guide** in [harness/templates/mission.md](../templates/mission.md): resolve repository-discoverable facts in §4.2 without asking, treat non-applicable optional fields as `N/A`, default unstated `>= external` or Git publication permissions to **not authorized** (fail-closed), and escalate only material ambiguity before editing files.
 
 **Output of this step:** a clear, executable understanding of the mission. It is internal working knowledge, not a plan document for human approval.
 
 ### 4.2 Project discovery
 
-Investigate the real state of the project before making any change. Do not assume the repository is clean, updated, or working.
+Execute [project-discovery.md](project-discovery.md) before making any change. Scale depth to the mission so localized tasks stay fast while complex or unfamiliar work receives thorough grounding.
 
-- Run the Host Capability Check for the capabilities the mission needs, then follow [verify-environment.md](verify-environment.md) (`tools/env-check.sh --path <target> --json`; envelope on stdout, diagnostics on stderr). Interpret the verdict, not impressions.
-- If the verdict is NOT READY, follow [prepare-environment.md](prepare-environment.md) within permissions and re-verify. Anything that needs authorization beyond the mission is escalated, never worked around.
-- Follow [investigation.md](investigation.md) for the subsystem in scope: structure, entry points, contracts, dependencies, related functionality, prior decisions, and known problems. Keep the investigation read-only and separate verified facts (with file or command evidence) from hypotheses.
-- Inspect the Git state: current branch, pending changes, and recent history. Pre-existing changes and failures belong to the mission's baseline — record them, do not silently absorb or overwrite them. Never perform destructive Git operations (force push, history rewrite, branch/tag deletion).
+- Follow [project-discovery.md](project-discovery.md) to establish the read-only baseline across Git/branch state and protected pre-existing changes, governing docs and continuity records ([continuity.md](continuity.md)), environment readiness ([verify-environment.md](verify-environment.md) / [prepare-environment.md](prepare-environment.md)), repository layout/manifests/dependencies, existing capabilities, and declared quality checks (`tools/verify --dry-run`, test suites, known issues).
+- When module boundaries, call flows, or invariants in the target area are non-obvious, delegate deep subsystem inspection to [investigation.md](investigation.md).
 
-**Output of this step:** decisions based on observed state, with risks and blast radius identified before editing.
+**Output of this step:** a verified discovery baseline separating facts from hypotheses, with pre-existing work, constraints, and blast radius identified before editing.
 
 ### 4.3 Planning
 
@@ -139,11 +130,11 @@ Planning is an internal activity. Do not ask the human to approve the plan or ro
 
 ### 4.4 Implementation
 
-Execute the changes needed to reach the expected result: new functionality, bug fixes, refactoring, dependency management per project policy, tests, and affected documentation.
+Execute the changes needed to reach the expected result — new functionality, bug fixes, refactoring, dependency updates, tests, and affected documentation — under [harness/policies/execution-rules.md](../policies/execution-rules.md):
 
-- Preserve the mission scope and the architectural decisions in force ([DECISIONS.md](../../DECISIONS.md), [ARCHITECTURE.md](../../ARCHITECTURE.md)). Do not expand scope silently; a scope change is an escalation, not an implementation detail.
-- Keep changes reviewable and coherent: one mission, one logical change set. Do not bundle unrelated fixes that would obscure the diff or the evidence.
-- Respect the hardened rules of this repository: no duplicated Core content, no unpinned inheritance, secrets and credentials only by reference, never in files, reports, logs, or evidence.
+- Preserve mission scope, pre-existing workspace changes, and binding architectural decisions ([DECISIONS.md](../../DECISIONS.md), [ARCHITECTURE.md](../../ARCHITECTURE.md)). Do not bundle unrelated changes or expand scope silently (`execution-rules.md` §§4–5).
+- Follow file lifecycle and dependency conditions (`execution-rules.md` §§6–7): prefer modifying cohesive existing modules over speculative files/directories, and exhaust stdlib/host/existing packages before proposing new dependencies.
+- Respect repository safety rules (`execution-rules.md` §8): no duplicated Core content, no unpinned inheritance, and secrets/credentials by reference only — never in files, reports, logs, or evidence.
 
 **Output of this step:** concrete changes aligned to the objective, ready for verification.
 
@@ -172,14 +163,13 @@ If a needed verification is unavailable, recognize and record that limitation in
 
 ### 4.6 Debugging and recovery
 
-When verification fails or behavior is unexpected, follow [debugging.md](debugging.md): capture the exact symptom, reproduce minimally, gather evidence along the execution path, form and test hypotheses, fix the root cause (not only the symptom), add a regression test, and re-verify.
+When verification fails, a regression surfaces, an environment/dependency/conflict/integration issue blocks progress, or work resumes after interruption, execute [recovery.md](recovery.md):
 
-- Identify regressions by comparing against the baseline observed in §4.2; check whether the same bug pattern exists in adjacent code paths.
-- Repeat the diagnose–correct–validate loop while each cycle produces safe, justified progress.
-- Recognize a no-progress cycle: the same fix retried without new evidence, failures that shift without a confirmed cause, or corrections that repeatedly break previously passing checks. Stop repeating ineffective solutions.
-- Stop and escalate when no safe recovery exists or human intervention is required (§3). Deliver the evidence gathered so far, not a guess.
+- Classify the failure and route diagnosis through the recovery playbooks (`recovery.md` §§2–3): code defects to [debugging.md](debugging.md), unfamiliar subsystem/contract questions to [investigation.md](investigation.md), readiness failures to [verify-environment.md](verify-environment.md) / [prepare-environment.md](prepare-environment.md), and post-fix checks to [testing.md](testing.md) and [code-review.md](code-review.md).
+- Compare failures against the §4.2 baseline, fix root causes within scope and permissions ([execution-rules.md](../policies/execution-rules.md)), and add regression coverage for fixed code defects.
+- Enforce the loop-breaker rules in `recovery.md` §4: halt retries immediately upon duplicate attempts, three consecutive unnarrowed cycles, oscillating regressions, or permission/scope boundaries; preserve verified progress, record ruled-out hypotheses via [continuity.md](continuity.md), and transition to `Blocked` or `Escalated` (§5).
 
-**Output of this step:** a root-cause fix with regression coverage, or a blocked state with documented attempts and evidence.
+**Output of this step:** a root-cause fix ready for re-verification (§4.7), or a clean `Blocked`/`Escalated` stop state with documented attempts and preserved workspace.
 
 ### 4.7 Re-verification
 
@@ -197,15 +187,14 @@ Before delivery, evaluate the finished result against the mission:
 
 ### 4.9 Delivery and continuity
 
-Conclude with a verifiable delivery. Editing files is never, by itself, completion.
+Conclude with a verifiable delivery structured per [harness/templates/delivery-report.md](../templates/delivery-report.md) and handoff state recorded per [continuity.md](continuity.md). Editing files is never, by itself, completion.
 
-- Organize the result: review the complete diff, remove auxiliary artifacts that do not belong to the mission, and keep the change set coherent.
-- Commit **only when authorized** by the mission, and never with destructive Git operations. When commits are not authorized, leave the working state described, not committed.
-- Present evidence: commands run with exit codes and counts, tool envelopes, files changed, and the criterion-by-criterion outcome.
-- State limitations and pending work explicitly: anything not verified, any pre-existing problem encountered, and anything that depends on future work.
-- Preserve continuity in the mission report under [harness/reports/](../reports/) (continuity state per the inherited Mission Standard): where work stopped, what is pending or unintegrated, decisions taken, and how another agent resumes. Update records when state changes; do not grow them into operationally useless diaries.
+- Organize the result: review the complete diff, clean up transient session artifacts (`execution-rules.md` §6), preserve pre-existing baseline changes, and keep the change set coherent.
+- Respect Git and publication conditions (`execution-rules.md` §§5, 9): commit, push, or open a PR **only when explicitly authorized** by the mission; when not authorized, preserve changes in the working tree and report `git status` / `git diff` summary accurately.
+- Structure the report with [harness/templates/delivery-report.md](../templates/delivery-report.md): classify every acceptance criterion and verification explicitly as `Approved`, `Failed`, `Not Executed`, or `Not Applicable`, backed by exact commands, exit codes, counts, and file/commit references.
+- Record limitations, remaining risks, and the twelve operational continuity elements via [continuity.md](continuity.md) (updating `harness/reports/` when persisted records are authorized, or presenting the complete structured handoff block in the chat delivery when file/commit creation is restricted — never creating a parallel state store or verbose execution diary).
 
-**Output of this step:** a delivery another person or agent can check without trusting the author's word.
+**Output of this step:** an evidence-backed delivery and continuity handoff that another person or agent can verify and resume without prior session memory.
 
 ### 4.10 Completion
 
@@ -223,29 +212,39 @@ In every state, preserve the working state and records so work can resume. Never
 
 ## 6. Evidence rules
 
+- Classify every criterion and check using the four-state taxonomy in [harness/templates/delivery-report.md](../templates/delivery-report.md): `Approved`, `Failed`, `Not Executed`, or `Not Applicable`. Never count `Not Executed` (`not_run`, `--dry-run`, `APPROVAL_REQUIRED`) as `Approved`.
 - Report exact commands, exit codes, and counts (`passed`, `failed`, `timed_out`, `error`, `not_run`); reported counts must match actual output.
 - Interpret tool envelopes, not impressions: `data.ready` for `env-check`, `data.status` and per-check `status` for `verify`. Diagnostics on stderr are for humans; stdout carries the data.
 - Distinguish facts from hypotheses in every report. A claim without evidence is a hypothesis — label it as such.
 - Never fix the check instead of the cause (for example, creating a stub file to turn a readiness check green). That is a rejection criterion, not a solution.
 - Never document a capability as implemented when it is not. If a mechanism is missing, say so.
 
-## 7. Known limitations and future Phase 3 components
+## 7. Phase 3 integration and known limitations
 
-This workflow is usable today with the mechanisms in §2. Six further Phase 3 components are **planned but not yet implemented**: Mission Template, Project Discovery, Execution Rules, Recovery Workflow, Delivery Template, and Continuity Mechanism. They do not exist yet — do not reference them as files, do not wait for them, and do not treat their absence as a blocker.
+All seven Phase 3 functional components are integrated in this repository as one cohesive system:
 
-Until they land, the corresponding responsibilities are covered as follows: mission intake follows the inherited Mission Standard (§4.1); discovery follows [investigation.md](investigation.md) and [verify-environment.md](verify-environment.md) (§4.2); autonomy limits follow §3 and [AGENTS.md](../../AGENTS.md); recovery follows [debugging.md](debugging.md) (§4.6); delivery follows §4.9 and the inherited report format; continuity lives in [harness/reports/](../reports/). When a future component is implemented, link it from this section and delegate to it instead of describing the responsibility inline.
+- **Mission Template:** [harness/templates/mission.md](../templates/mission.md) (§4.1).
+- **Development Workflow:** this procedure (`harness/procedures/development.md`), acting as central orchestrator.
+- **Project Discovery:** [project-discovery.md](project-discovery.md) (§4.2), coordinating readiness, Git baseline, and [investigation.md](investigation.md).
+- **Execution Rules:** [harness/policies/execution-rules.md](../policies/execution-rules.md) (§3, §4.4).
+- **Recovery Workflow:** [recovery.md](recovery.md) (§4.6), coordinating [debugging.md](debugging.md), [investigation.md](investigation.md), [prepare-environment.md](prepare-environment.md), and [testing.md](testing.md).
+- **Delivery Template:** [harness/templates/delivery-report.md](../templates/delivery-report.md) (§4.9, §6).
+- **Continuity Mechanism:** [continuity.md](continuity.md) (§4.1, §4.9), operating over [harness/missions/](../missions/), [harness/reports/](../reports/), [DECISIONS.md](../../DECISIONS.md), and Git without a parallel state store.
 
-Current technical limitations inherited from Phase 2 (see the MISSION-003 report in [harness/reports/](../reports/)): non-dry-run `tools/verify` execution requires a trusted host approval integration and fails closed on plain CLI; `tools/verify` provides no OS-level sandboxing for spawned subprocesses — isolation remains the host sandbox's responsibility. Neither limitation blocks this workflow; §4.5 states the available paths.
+**Known technical and validation limitations:**
+
+1. **Host approval channel on plain CLI (inherited from Phase 2, see MISSION-003 report in [harness/reports/](../reports/)):** non-dry-run `tools/verify` execution requires a trusted host approval integration and fails closed (`APPROVAL_REQUIRED`) on plain CLI; `tools/verify` also provides no OS-level sandboxing for spawned subprocesses — isolation remains the host sandbox's responsibility (§4.5 states the direct execution path when authorized).
+2. **Practical validation across diverse external projects (inherited; Core D-030):** structural and behavioral conformance in this template repository is verified, whereas real-world effectiveness across varied downstream application stacks can only be demonstrated through practical project missions.
 
 ## 8. Quick reference
 
-1. **Intake** — objective, result, scope, constraints, criteria, risks; resolve small gaps from the project, escalate only material ambiguity.
-2. **Discover** — Host Capability Check, `verify-environment`, `investigation`, Git state; read-only, facts vs. hypotheses.
-3. **Plan** — internal strategy, risks, impacts, verifications; no human approval for routine decisions.
-4. **Implement** — in-scope changes only; preserve architecture and hardened rules.
-5. **Verify** — [testing.md](testing.md), proportional to risk; dry-run is not execution; `APPROVAL_REQUIRED` is not a pass.
-6. **Recover** — [debugging.md](debugging.md); root cause, regression test, loop while progress is safe.
+1. **Intake** — interpret via [mission.md](../templates/mission.md) (and [continuity.md](continuity.md) when resuming); resolve discoverable gaps in step 2, escalate only material ambiguity.
+2. **Discover** — run [project-discovery.md](project-discovery.md) (Git baseline, `verify-environment`, manifests, tests, plus [investigation.md](investigation.md) where needed); strictly read-only.
+3. **Plan** — internal strategy, risks, impacts, verifications; no human approval for routine technical decisions ([execution-rules.md](../policies/execution-rules.md) §2).
+4. **Implement** — in-scope changes under [execution-rules.md](../policies/execution-rules.md); preserve pre-existing work, architecture, and secret safety.
+5. **Verify** — [testing.md](testing.md), proportional to risk; `--dry-run` is not execution; `APPROVAL_REQUIRED` is not a pass.
+6. **Recover** — [recovery.md](recovery.md) coordinating [debugging.md](debugging.md) / [prepare-environment.md](prepare-environment.md); enforce loop-breaker rules.
 7. **Re-verify** — failing check plus broader suite after every fix.
 8. **Review** — acceptance and rejection criteria plus [code-review.md](code-review.md) on the diff.
-9. **Deliver** — evidence, limitations, continuity state in [harness/reports/](../reports/); commit only if authorized.
-10. **Complete** — only with criteria met and evidenced; otherwise blocked or escalated with state preserved.
+9. **Deliver** — structure with [delivery-report.md](../templates/delivery-report.md) (`Approved / Failed / Not Executed / Not Applicable`) and record handoff via [continuity.md](continuity.md); commit/push only if authorized.
+10. **Complete** — only with criteria met and evidenced; otherwise `Blocked` or `Escalated` with workspace and continuity preserved.
