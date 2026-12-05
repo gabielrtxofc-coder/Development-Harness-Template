@@ -72,7 +72,10 @@ Procedures are practical references, not mandatory scripts (inherited; Core HARN
 
   Setup (validator installed outside this repository) and the meaning of `<path-or-URL-to-pinned-ref>`: [ARCHITECTURE.md](ARCHITECTURE.md), section 9. A failure means the manifest violates the inherited standard — fix the manifest, do not bypass the check.
 - **Tool contract validation** (after any change to `harness/tools/*.yaml`): same validator against the pinned Core tool-contract schema (ARCHITECTURE.md, section 9).
-- **Project verification** (declared in `project.json`): `tools/verify --path . --json` — runs `tools/env-check.test.sh` and `python3 tools/verify.test.py`; must pass with exit 0; failures are defects to fix, never bypassed.
+- **Project verification** (declared in `project.json`):
+  - Preview/validate config: `tools/verify --path . --dry-run --json` (`exit 0`, `data.status: "dry_run"`).
+  - Non-dry-run CLI (`tools/verify --path . --json`): currently fails closed with `APPROVAL_REQUIRED` (`exit 1`) because plain CLI has no verifiable host approval channel (`permissions.requires_approval: [verify]`).
+  - Direct test suites (must pass with exit 0; failures are defects to fix, never bypassed): `tools/env-check.test.sh` and `python3 tools/verify.test.py`.
 - **Environment readiness** (before engineering work): [verify-environment](harness/procedures/verify-environment.md) — `tools/env-check.sh`; interpret the result envelope, not impressions.
 - **Mission work:** every mission states verifiable acceptance criteria with evidence (inherited Mission Standard §4–5). Editing done ≠ mission done.
 - **Rejection criteria of this domain** (beyond the standard list, MISSION_STANDARD §4.1): declaring an acceptance criterion met without its evidence; inheriting from a branch or unpinned ref; duplicating or contradicting Core content; documenting a capability as implemented when it is not.

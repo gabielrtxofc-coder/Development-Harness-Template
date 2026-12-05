@@ -30,13 +30,14 @@ checks:
    - If `project.json` is absent, inspect project manifests (`package.json`, `pyproject.toml`, `Makefile`, `Cargo.toml`, `go.mod`, `README.md`, `AGENTS.md`) to locate the canonical test commands.
 
 2. **Select tests proportional to scope and risk.**
-   - **Targeted / fast feedback:** run unit or component tests covering the modified files first (e.g. `tools/verify --check <id>` or targeted test file).
-   - **Broad / regression:** before concluding, run the full relevant suite (`tools/verify --kind test` or `tools/verify --path .`) to catch regressions in adjacent modules.
+   - **Targeted / fast feedback:** run unit or component tests covering the modified files first.
+   - **Broad / regression:** before concluding, run the full relevant test suite to catch regressions in adjacent modules.
    - **High-risk changes** (security boundaries, public contracts, persistence, CLI exit codes): include negative, boundary, and error-path tests — not just happy paths.
 
-3. **Execute and capture structured evidence.**
-   - Prefer `tools/verify --path . --json` when `project.json` exists: stdout gives the machine-readable JSON envelope (`data.summary`, `data.checks[*].status`, `exit_code`, `duration_ms`), stderr gives human-readable progress.
-   - When running a native test runner directly, record the exact command, exit code, and summary counts.
+3. **Execute via the operationally available path and capture evidence.**
+   - **Simulation / config inspection (`--dry-run`):** `tools/verify --path . --dry-run --json` validates `project.json` and lists the planned commands (`status: not_run`). Never treat `--dry-run` as behavioral test execution.
+   - **Host-authorized `verify` execution:** `tools/verify` declares `permissions.requires_approval: [verify]` and fails closed with `APPROVAL_REQUIRED` (`exit 1`) on plain CLI invocations because plain CLI has no verifiable host approval channel. Only rely on `tools/verify` for actual execution when invoked through a trusted host integration that enforces approval; never treat `APPROVAL_REQUIRED` as a passed run.
+   - **Direct native test execution (available on plain CLI hosts):** run the declared test commands directly within the mission's authorized scope (for example `tools/env-check.test.sh`, `python3 tools/verify.test.py`, `pytest`, `npm test`, `cargo test`) and record the exact command, exit code, and pass/fail counts.
 
 4. **Interpret results, failures, and limitations.**
    - Distinguish:
@@ -64,6 +65,7 @@ checks:
 
 ## Recovery from errors
 
+- `verify` returns `APPROVAL_REQUIRED` (exit 1) on plain CLI -> expected fail-closed behavior when no trusted host approval integration is present; inspect planned commands with `--dry-run` and run the native test commands directly within mission authorization.
 - `verify` returns `NOT_FOUND` (no `project.json`) -> fall back to the project's native test runner documented in manifests/README; note the absence of `project.json`.
 - `verify` returns `INVALID_INPUT` or `verify/PATH_ESCAPE` -> inspect `project.json` for schema errors or paths escaping the workspace.
 - Test runner missing from PATH -> run `verify-environment` and, if authorized, `prepare-environment`.

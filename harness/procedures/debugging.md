@@ -47,7 +47,7 @@ checks:
    - Write a test that fails before the fix and passes after the fix, covering the exact failure mode.
 
 7. **Re-verify thoroughly.**
-   - Re-run the reproducer / failing check, then run the broader verification suite (`tools/verify --path .` or project test suite) per the [testing](testing.md) procedure.
+   - Re-run the reproducer / failing check, then run the broader project test suite per the [testing](testing.md) procedure.
    - If you cannot fully confirm the fix due to environment limits (e.g. external service unavailable), state clearly what was verified and what remains unverified.
 
 ## Known pitfalls
