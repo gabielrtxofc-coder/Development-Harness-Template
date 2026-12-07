@@ -2,7 +2,7 @@
 id: "execution-rules"
 kind: "policy"
 applies_to: "development-harness-template"
-summary: "Operational autonomy rules, scope and workspace hygiene, file and dependency conditions, data/secret safety, human-authorization gates, and escalation triggers for software development."
+summary: "Operational autonomy rules, scope and workspace hygiene, file and dependency conditions, data/secret safety, human-authorization gates, the autonomy decision model (decomposition, replanning, loop-breaking), and escalation triggers for software development."
 ---
 
 # Execution Rules
@@ -129,3 +129,45 @@ Stop autonomous execution on the affected path and escalate to the human when an
 6. **Exhausted safe recovery:** [recovery.md](../procedures/recovery.md) detects a no-progress cycle with no remaining safe, in-scope hypothesis.
 
 **How to escalate cleanly:** preserve verified work and pre-existing baseline (§5), undo any broken speculative edit from the failed attempt, record evidence and ruled-out hypotheses via [continuity.md](../procedures/continuity.md) / [delivery-report.md](../templates/delivery-report.md), and present the concise blocker, concrete options with trade-offs, and the exact decision needed.
+---
+
+## 11. Objective Decomposition Protocol
+
+Autonomous decomposition replaces vague missions with executable, verifiable work items. An agent that cannot decompose an objective cannot make progress without supervision, so decomposition is a first-class autonomy behavior — bounded by scope, never expanding it.
+
+1. **Derive work items from acceptance criteria, not from intuition.** For each acceptance criterion in the mission, derive the minimal set of changes and verifications that would satisfy it. Every work item must map to at least one acceptance criterion; every acceptance criterion must map to at least one work item. A work item that maps to no criterion is scope creep and is removed or escalated.
+2. **Order by dependency and risk.** Land prerequisites first (contracts, schemas, fixtures), then implementation, then integration, then regression coverage. Within a mission, prefer the riskiest unknown earliest — a failing assumption discovered at step 1 costs one step, not the whole mission.
+3. **Size work items to a single verifiable outcome.** Each item completes with an observable check (a command exits 0, a file exists with required content, a schema validates, a test passes). If an item cannot name its completion signal, split it or refine it until it can.
+4. **Decomposition is revisable, not ceremonial.** Revising the task list when discovery or verification provides new facts is mandatory (§2); preserving completed evidence across revisions is mandatory (§12 and [continuity.md](../procedures/continuity.md)). Deleting completed work because the plan changed is never acceptable.
+5. **Depth is bounded by scope and verification capacity.** Never decompose beyond the mission's declared deliverables; never invent speculative abstractions, "while we're here" refactors, or infrastructure nobody asked for. If the honest decomposition shows the mission needs materially more than declared, that is escalation (§10.4), not quiet expansion.
+6. **Record the plan where it persists.** For missions expected to survive sessions, the decomposition and its revisions belong in the mission's tracked record (the delivery report's continuity section or an in-progress note), not in conversation memory.
+
+---
+
+## 12. Replanning, Re-verification, and Loop-Breaking
+
+Discovery and verification routinely invalidate the first plan. The following rules keep replanning bounded and productive.
+
+**Replanning triggers — in any of these cases, stop the current step and re-derive before continuing:**
+
+- A verified fact contradicts an assumption the plan depends on (wrong file location, different contract, failing baseline, missing dependency).
+- A test or check fails in a way the current plan does not explain.
+- Discovery reveals a cheaper or safer route to the same acceptance criteria.
+- The work approaching completion shows the acceptance criteria cannot be met inside scope or permissions.
+
+**Replan procedure:**
+
+1. Re-read the mission's acceptance and rejection criteria. The plan serves them; they do not serve the plan.
+2. Preserve everything already verified (committed work, passing checks, ruled-out hypotheses) — record it per [continuity.md](../procedures/continuity.md) so no session re-derives it.
+3. Reformulate only the invalidated portion of the plan; keep the plan's completed spine intact.
+4. Resume execution with the revised plan; do not ask the human for approval of the revision itself (that would be a checkpoint for routine technical judgment, which §2 forbids) — unless the revision crosses an §9/§10 boundary.
+
+**Iteration budget and loop-breaking:**
+
+- Every diagnose–fix–verify cycle must be justified by a **new hypothesis** or **new evidence**. "Try the same thing again" is not a cycle, it is a loop.
+- If two consecutive cycles at the same failure point produce no new information, the hypothesis set is wrong or exhausted: stop, list what remains possible (and what was ruled out), and either (a) add a genuinely new hypothesis, (b) widen the diagnostic net (different tool, different fixture, bisect, logs), or (c) escalate per §10.6.
+- Three consecutive failures at the same acceptance criterion, with no new information produced, mean the approach itself is wrong. Re-derive from the criterion, not from the failure. Continuing to patch the current approach is an unproductive loop and is forbidden.
+- A failing check is never marked, skipped, weakened, or bypassed to make progress (`RJ-4`). A check that is wrong is fixed as a code/test bug; a check that is right blocks completion.
+- **Progress signal:** after every cycle, name what is now true that was not true before (a file exists, a test passes, a hypothesis is ruled out). If nothing is newly true, you are looping — change strategy or escalate.
+
+**Human intervention is genuinely necessary when** (and only when) one of §10's conditions holds, or when a decision is irreversible, external, or above the granted permissions. Everything else is the agent's job; "this is hard" and "I am unsure" are not escalation triggers — "safe path exhausted" is.

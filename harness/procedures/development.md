@@ -122,9 +122,9 @@ Execute [project-discovery.md](project-discovery.md) before making any change. S
 
 ### 4.3 Planning
 
-Elaborate the execution strategy. Consider the technical approach, task breakdown and dependencies, relevant risks, impacts on existing functionality, and the verifications the change will need (see §4.5).
+Elaborate the execution strategy. Consider the technical approach, task breakdown and dependencies, relevant risks, impacts on existing functionality, and the verifications the change will need (see §4.5). Decompose with [execution-rules.md](../policies/execution-rules.md) §11 (Objective Decomposition Protocol): derive each work item from the acceptance criteria, order by dependency and risk, and give every item a verifiable completion signal before writing code.
 
-Planning is an internal activity. Do not ask the human to approve the plan or routine technical micro-decisions. Request human intervention only for material risk, material ambiguity, scope change, or a decision outside the granted permissions. Replan freely when discovery or verification produces new information.
+Planning is an internal activity. Do not ask the human to approve the plan or routine technical micro-decisions. Request human intervention only for material risk, material ambiguity, scope change, or a decision outside the granted permissions. Replan freely when discovery or verification produces new information, following the replan triggers and loop-keeping rules in [execution-rules.md](../policies/execution-rules.md) §12; replanning never needs human approval when it stays inside scope and permissions.
 
 **Output of this step:** a strategy the agent can execute autonomously, with its risks and verification needs already anticipated.
 
@@ -132,6 +132,7 @@ Planning is an internal activity. Do not ask the human to approve the plan or ro
 
 Execute the changes needed to reach the expected result — new functionality, bug fixes, refactoring, dependency updates, tests, and affected documentation — under [harness/policies/execution-rules.md](../policies/execution-rules.md):
 
+- Re-derive the remaining task list whenever discovery or a failing check invalidates an assumption; preserve verified work and record ruled-out hypotheses via [continuity.md](continuity.md) before switching approach.
 - Preserve mission scope, pre-existing workspace changes, and binding architectural decisions ([DECISIONS.md](../../DECISIONS.md), [ARCHITECTURE.md](../../ARCHITECTURE.md)). Do not bundle unrelated changes or expand scope silently (`execution-rules.md` §§4–5).
 - Follow file lifecycle and dependency conditions (`execution-rules.md` §§6–7): prefer modifying cohesive existing modules over speculative files/directories, and exhaust stdlib/host/existing packages before proposing new dependencies.
 - Respect repository safety rules (`execution-rules.md` §8): no duplicated Core content, no unpinned inheritance, and secrets/credentials by reference only — never in files, reports, logs, or evidence.

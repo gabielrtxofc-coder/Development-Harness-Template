@@ -57,7 +57,7 @@ This procedure is the **higher-level failure triage and recovery coordinator** i
 
 ## 4. Loop detection, safe halt, and escalation
 
-Insisting without new evidence wastes budget and compounds regressions. **Halt autonomous retries immediately** when any of these conditions holds:
+Companion rule: [execution-rules.md](../policies/execution-rules.md) §12 ("Loop-breaking") requires every cycle to be justified by a new hypothesis or new evidence and a visible progress signal; when two consecutive cycles yield nothing new, change strategy or escalate. Insisting without new evidence wastes budget and compounds regressions. **Halt autonomous retries immediately** when any of these conditions holds:
 
 1. **Duplicate attempt:** the proposed fix is identical or functionally equivalent to an attempt already tried in this or a prior session without new diagnostic evidence.
 2. **Unnarrowed failure streak:** **three** consecutive hypothesis–fix–verify cycles on the same failure neither resolve it nor narrow the root cause with new verified facts.
