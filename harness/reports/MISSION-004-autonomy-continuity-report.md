@@ -50,15 +50,13 @@ Substantive (deliverables — code, tests, contracts, procedures, policies, miss
 - `5c38e16` docs(harness): persist MISSION-004 mission record
 - `132d527` test(scenarios): S4 executes a real failing verification, then re-verifies after the fix (PR #9 review)
 
-Report-registration / documentation-only (each touches only `harness/reports/MISSION-004-autonomy-continuity-report.md`; record-only per D-009, classified `HEAD_DRIFT_REGISTRATION` — warnings, never drift errors):
+Report-registration / documentation-only (every commit on the branch not listed in the substantive set above touches only `harness/reports/MISSION-004-autonomy-continuity-report.md`; record-only per D-009, classified `HEAD_DRIFT_REGISTRATION` — warnings, never drift errors). Enumerate authoritatively with:
 
-- `99eab57` docs: register MISSION-004 delivery report
-- `49616ca` docs: link MISSION-004 delivery report to PR #9
-- `dcce7bd` docs: sync report figures with post-publication state
-- `1d18697` docs: point MISSION-004 report head_commit at the S4 correction commit
-- `bd8328c` docs: synchronize delivery report with post-S4 state
-- `6611fd4` docs: remove pinned commit count from MISSION-004 report (source of truth: git log main..HEAD)
-- `f9a864a` docs: generalize diff-figures exclusion note to doc-sync commits (plural)
+```sh
+git log --oneline main..HEAD -- harness/reports/MISSION-004-autonomy-continuity-report.md
+```
+
+At the time of the final consistency pass this class contained: `99eab57`, `49616ca`, `dcce7bd`, `1d18697`, `bd8328c`, `6611fd4`, `f9a864a`, `5fbce57`, `d71b602` — the command above is authoritative for the live list. These commits add no implementation, tests, policies, decisions, or records other than this report.
 
 The **deliberate checkpoint** for this report is `132d527` (the last substantive commit); the front matter's `head_commit` and §8 both describe that checkpoint. The registration chain above it grows only this report and is intentionally not folded into the checkpoint — see §8 for why.
 
@@ -77,7 +75,7 @@ The **deliberate checkpoint** for this report is `132d527` (the last substantive
 ## 4. Failed, Unverified, and Rejection Criteria Check
 
 - **Failed or Not Executed criteria:** *None failed.* Not Executed: actual execution of `tools/verify` non-dry-run on this plain CLI (`APPROVAL_REQUIRED`, exit 1 — expected fail-closed behavior, not a defect); agent-cognition halves of S2/S5/S6 (executed only structurally/simulated by design — see §7).
-- **Rejection criteria audit (`RJ-1`–`RJ-5` + mission-specific):** RJ-1 — no secrets or credentials in any file, report, or fixture (fixtures use `@example.invalid` addresses). RJ-2 — no action above granted permissions; push/PR explicitly authorized by the mission; merging into `main` NOT performed. RJ-3 — every criterion above carries executed-command evidence. RJ-4 — no check was weakened, skipped, or bypassed to pass; the chronology false-positive and drift-classification defects in the new tool were fixed in the implementation (§6), never worked around in tests. RJ-5 — pre-existing work preserved: the repository tree contained only MISSION-004's own changes throughout; the 6 commits touch only in-scope paths; no accepted report was rewritten (legacy records remain byte-identical). Mission-specific: no scenario is labelled executed beyond what ran; no runtime/orchestrator/competing state store was created; the pinned Core reference (`f734ee80...`) is unchanged; no approval boundary was touched.
+- **Rejection criteria audit (`RJ-1`–`RJ-5` + mission-specific):** RJ-1 — no secrets or credentials in any file, report, or fixture (fixtures use `@example.invalid` addresses). RJ-2 — no action above granted permissions; push/PR explicitly authorized by the mission; merging into `main` NOT performed. RJ-3 — every criterion above carries executed-command evidence. RJ-4 — no check was weakened, skipped, or bypassed to pass; the chronology false-positive and drift-classification defects in the new tool were fixed in the implementation (§6), never worked around in tests. RJ-5 — pre-existing work preserved: the repository tree contained only MISSION-004's own changes throughout; every commit on the branch (implementation, corrections, and record-only report registrations) touches only in-scope paths; no accepted report was rewritten (legacy records remain byte-identical). Mission-specific: no scenario is labelled executed beyond what ran; no runtime/orchestrator/competing state store was created; the pinned Core reference (`f734ee80...`) is unchanged; no approval boundary was touched.
 - **High-risk actions executed (`>= external`):** `git push origin arena/03adf02d-development-harness-template` and the Pull Request — explicitly authorized by the mission ("Git and delivery"). No merge into `main`. No network installs; the `check-jsonschema` venv was installed under `~/.venvs/harness-validate` per the already-documented setup (HEAD~5, ARCHITECTURE §9), not into the repository.
 
 ## 5. Tests and Verifications Executed
