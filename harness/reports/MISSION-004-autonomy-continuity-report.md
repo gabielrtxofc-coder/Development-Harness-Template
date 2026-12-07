@@ -52,7 +52,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 | ID | Criterion | Verdict | Evidence |
 |---|---|---|---|
 | AC-1 | Autonomy defined and bounded consistently with existing permissions | Approved | `execution-rules.md` §11–§12 (decision authority unchanged; §2 autonomy, §9 authorization, §10 escalation intact); cross-linked from `development.md`, `recovery.md`, `testing.md`; boundary preserved (no new permissions granted anywhere) |
-| AC-2 | Continuity reconciliation is mechanical on this repository's records | Approved | `tools/continuity-check --repo .` runs and reports per-report findings; `python3 tools/continuity-check.test.py` → exit 0, 50 passed; repository run: 4 reports checked, 0 error findings after this report is registered (13 warnings, all annotating legacy/closed records) |
+| AC-2 | Continuity reconciliation is mechanical on this repository's records | Approved | `tools/continuity-check --repo .` runs and reports per-report findings; `python3 tools/continuity-check.test.py` → exit 0, 50 passed; repository run after report registration and branch publication: 5 reports checked, 0 error findings, 13 warnings (legacy/closed records plus `HEAD_DRIFT_REGISTRATION` for the report-registration commits) |
 | AC-3 | Eight scenarios defined with acceptance/rejection criteria; executables pass | Approved | `tools/scenario-check` → exit 0, 8/8 pass; modes: S1/S3/S4/S6/S7/S8 `executed`, S2 `partially executed` (detection executed; disposition simulated), S5 `structural`; `behavior-scenarios.md` defines IC/expected/acceptance/rejection/evidence per scenario |
 | AC-4 | Existing and new suites pass | Approved | env-check 53/53 (exit 0); verify 43/43 (exit 0); continuity-check 50/50 (exit 0); scenario-check 8/8 (exit 0) |
 | AC-5 | Manifest and tool contracts validate against pinned Core schemas | Approved | `check-jsonschema` vs pinned ref `f734ee80...`: `harness.yaml`, `env-check.yaml`, `verify.yaml`, `continuity-check.yaml`, `scenario-check.yaml` → 5× `ok -- validation done` |
@@ -78,7 +78,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 | Verifier plain CLI (non-dry-run) | `tools/verify --path . --json` | Not Executed (fail-closed) | 1 | `error.code: APPROVAL_REQUIRED` — expected without a host approval channel |
 | Schema validation (pinned Core ref) | `check-jsonschema --schemafile <pinned>/schemas/harness.schema.json harness/harness.yaml` | Approved | 0 | `ok -- validation done` |
 | Schema validation (tool contracts ×4) | `check-jsonschema --schemafile <pinned>/schemas/tool-contract.schema.json harness/tools/{env-check,verify,continuity-check,scenario-check}.yaml` | Approved | 0 | 4× `ok -- validation done` |
-| Repo reconciliation (this repository) | `tools/continuity-check --repo .` | Approved | 0 | 4 reports checked; 0 error findings; 13 warnings (all on legacy/closed records — see §7) |
+| Repo reconciliation (this repository) | `tools/continuity-check --repo .` | Approved | 0 | 5 reports checked; 0 error findings; 13 warnings after branch publication (legacy/closed records plus `HEAD_DRIFT_REGISTRATION` — see §7) |
 
 **Total automated assertions passing: 53 + 43 + 50 + 8 (scenario verdicts) = 154, 0 failed.**
 
@@ -112,7 +112,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 
 - **Branch:** `arena/03adf02d-development-harness-template` (session branch; not merged)
 - **Base commit:** `62575f1372a0b6e506b767856ba0a96939d4616f` (`main` at branch creation; `main == origin/main` at that commit, verified by fetch before work began)
-- **Commits created:** see §2 (6 implementation/documentation commits); this report is registered in `docs: register MISSION-004 delivery report` (7 commits)
+- **Commits created:** see §2 (6 implementation/documentation commits); this report is registered in `docs: register MISSION-004 delivery report`; subsequent commits link PR #9 and sync these figures (source of truth: `git log main..HEAD` and PR #9)
 - **Remote / publication state:** branch pushed to `origin` (tracking set), Pull Request [#9](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/9) open for review; **not merged into `main`** (human decision, per mission and G-1)
 - **Working tree & diff summary:** clean at implementation commits; only in-scope paths changed (18 files, +2935/−20); pre-existing baseline (none dirty at start; no unrelated files touched) preserved
 
