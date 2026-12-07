@@ -6,7 +6,7 @@ status: "awaiting-review"
 date: "2026-12-07"
 branch: "arena/03adf02d-development-harness-template"
 base_commit: "62575f1372a0b6e506b767856ba0a96939d4616f"
-head_commit: "5c38e16810de09de4744ce48a388065d242cc773"
+head_commit: "132d527f33141812e575d912604a088e8fd0aec6"
 ---
 
 # Delivery Report — MISSION-004 — Autonomy and Continuity
@@ -46,7 +46,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 - `ba9a9e7` docs(harness): wire continuity-check and the handoff protocol into continuity.md
 - `0508fa4` docs(harness): integrate Phase 4 — entry points, decisions D-008..D-010, checks
 - `5c38e16` docs(harness): persist MISSION-004 mission record
-- S4 correction (PR #9 review): scenario now executes a real failing native verification before the fix and a passing re-verification after it — see §6
+- `132d527` test(scenarios): S4 executes a real failing verification, then re-verifies after the fix (PR #9 review)
 
 ## 3. Acceptance Criteria Evaluation
 
@@ -114,7 +114,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 
 - **Branch:** `arena/03adf02d-development-harness-template` (session branch; not merged)
 - **Base commit:** `62575f1372a0b6e506b767856ba0a96939d4616f` (`main` at branch creation; `main == origin/main` at that commit, verified by fetch before work began)
-- **Commits created:** see §2 (6 implementation/documentation commits); this report is registered in `docs: register MISSION-004 delivery report`; subsequent commits link PR #9 and sync these figures (source of truth: `git log main..HEAD` and PR #9)
+- **Commits created:** see §2 (implementation/documentation commits plus report registration); the S4 correction adds `132d527`; this report was updated again to reference that commit (source of truth: `git log main..HEAD` and PR #9)
 - **Remote / publication state:** branch pushed to `origin` (tracking set), Pull Request [#9](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/9) open for review; **not merged into `main`** (human decision, per mission and G-1)
 - **Working tree & diff summary:** clean at implementation commits; only in-scope paths changed (18 files, +2935/−20); pre-existing baseline (none dirty at start; no unrelated files touched) preserved
 
