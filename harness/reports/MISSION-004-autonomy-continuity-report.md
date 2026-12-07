@@ -113,16 +113,16 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 - **Branch:** `arena/03adf02d-development-harness-template` (session branch; not merged)
 - **Base commit:** `62575f1372a0b6e506b767856ba0a96939d4616f` (`main` at branch creation; `main == origin/main` at that commit, verified by fetch before work began)
 - **Commits created:** see §2 (6 implementation/documentation commits); this report is registered in `docs: register MISSION-004 delivery report` (7 commits)
-- **Remote / publication state:** branch pushed to `origin`, Pull Request opened for review; **not merged into `main`** (human decision, per mission and G-1)
+- **Remote / publication state:** branch pushed to `origin` (tracking set), Pull Request [#9](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/9) open for review; **not merged into `main`** (human decision, per mission and G-1)
 - **Working tree & diff summary:** clean at implementation commits; only in-scope paths changed (18 files, +2935/−20); pre-existing baseline (none dirty at start; no unrelated files touched) preserved
 
 ## 9. Continuity State and Next Steps
 
-- **Active / completed mission:** `MISSION-004` (`awaiting-review`)
-- **Current stage:** Complete at `harness/procedures/development.md` §4.9 (delivery and continuity); §4.8 review done for all acceptance criteria; PR open.
+- **Active / completed mission:** `MISSION-004` (`awaiting-review`) — PR #9
+- **Current stage:** Complete at `harness/procedures/development.md` §4.9 (delivery and continuity); §4.8 review done for all acceptance criteria; PR #9 open.
 - **Completed work:** autonomy decision model (execution-rules.md §§11–12); continuity reconciler + contract + 50-assertion suite; behavioral scenario suite (8 scenarios; 7 executed, 1 structural) + contract; continuity.md §5 handoff protocol; entry-point/architecture/README/project.json integration; DECISIONS.md D-008…D-010; this report.
 - **Key decisions:** D-008 (autonomy made operational: decomposition tied to acceptance criteria; loop-breaking budgeted by new information, not iteration count), D-009 (continuity gains a mechanical verifier; historical/legacy records downgrade to warnings, never rewritten), D-010 (fixture scenarios with executed/structural labels; no agent runtime created).
 - **Recovery attempts already tried:** none pending. During the build, ruled out: diff-based cleanliness check (invisible to untracked files), epoch-vs-date chronology comparison (false positives), error-severity for historical records (noisy on accepted evidence), registration commits as implementation drift (false `HEAD_DRIFT`). Do not reintroduce these.
 - **Blockers:** none.
 - **Pending work / next steps:** owner reviews the PR and decides on merge (G-1). Merge would complete Phase 4; no further agent action is authorized until then.
-- **How to resume:** read `AGENTS.md` → `ARCHITECTURE.md` §7–§11 → `DECISIONS.md` D-008…D-010 → this report; run `git log -10 --oneline` on the branch; run `tools/continuity-check --repo .` (expect `0 errors`, warnings only), `python3 tools/continuity-check.test.py`, `tools/scenario-check`, `tools/env-check.test.sh`, `python3 tools/verify.test.py`; then review the PR diff (`git diff main...HEAD`). To continue any follow-up mission: branch from updated `main`, do **not** reuse this branch.
+- **How to resume:** read `AGENTS.md` → `ARCHITECTURE.md` §7–§11 → `DECISIONS.md` D-008…D-010 → this report; run `git log -10 --oneline` on the branch; run `tools/continuity-check --repo .` (expect `0 errors`, warnings only), `python3 tools/continuity-check.test.py`, `tools/scenario-check`, `tools/env-check.test.sh`, `python3 tools/verify.test.py`; then review the PR diff (`git diff main...HEAD`); PR: https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/9. To continue any follow-up mission: branch from updated `main`, do **not** reuse this branch.
