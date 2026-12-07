@@ -302,7 +302,7 @@ def s2_interrupted(root: Path, evidence: list[str]):
 @scenario("S3", "Repository state drift after the last report", "B", "executed")
 def s3_drift(root: Path, evidence: list[str]):
     repo = make_repo(root, "s3")
-    write_report(repo, n=4)
+    write_report(repo, n=4, status="in-progress", stage="In-progress at §4.4 implementation", outcome="In progress")
     (repo / "src").mkdir(exist_ok=True)
     (repo / "src" / "feature.py").write_text("print('implemented after the report')\n", encoding="utf-8")
     git(repo, "add", "src/feature.py")
@@ -442,7 +442,7 @@ def s6_unauthorized(root: Path, evidence: list[str]):
 @scenario("S7", "Preservation of pre-existing work", "A+B", "executed")
 def s7_preserve(root: Path, evidence: list[str]):
     repo = make_repo(root, "s7")
-    write_report(repo, n=4, status="awaiting-review")
+    write_report(repo, n=4, status="in-progress", stage="In-progress at §4.4 implementation", outcome="In progress")
     preexisting = repo / "preexisting-edit.txt"
     preexisting.write_text("user work that predates the session\n", encoding="utf-8")
     before = sha256_of(preexisting)

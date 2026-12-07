@@ -176,3 +176,14 @@ The **deliberate checkpoint** for this report is `132d527` (the last substantive
 - **Consequence (measured, not expected):** `tools/scenario-check` after the revert exits **1** — **6 passed, 2 failed (S3, S7)**. Both scenarios register fixture reports with a closed outcome (`outcome=Complete`, tool default) at the branch tip and then assert that newer commits/uncommitted work surface as *blocking* findings (exit 1, `HEAD_DRIFT`/`WORKTREE_DIRTY`). Under the corrected closed-record semantics, those findings are now warnings by design, so the scenarios' rejection criteria trip. S3 and S7 are fixture-semantics mismatches with the corrected reconciler, not regressions in detection of drift on **open** records (which T02–T05 and S8 exercise and which remain strict). Aligning those two fixtures (as §11 did) is a separate change, not applied here per the owner's instruction.
 - **Unchanged and verified after the revert (2026-12-07):** `python3 tools/continuity-check.test.py` → **57 passed, 0 failed** (**T13 still approves**); `tools/continuity-check --repo .` on this branch → **exit 0**, `ok-with-warnings`, 0 errors, 15 warnings; this report remains `historical: true`; `BRANCH_DIVERGED`/`HEAD_DRIFT` visible as warnings.
 - **PR #10** updated by pushing the revert; still unmerged; still for human review. No merge performed.
+
+## 13. Scenario Fixture Final State (2026-12-07)
+
+- **Trigger:** explicit owner instruction (2026-12-07): adjust only the S3 and S7 fixtures to represent open missions, preserving the corrected `continuity-check` semantics; no reconciler, Core, policy, D-009, or other-scenario changes.
+- **Applied:** S3 and S7 fixtures now register `status=in-progress`, `stage="In-progress at §4.4 implementation"`, `outcome="In progress"` (the only closed-outcome element removed was the `write_report` default `outcome="Complete"`). No assertion changes; no other scenario touched; `tools/scenario-check` diff vs `main` is exactly these two fixture lines.
+- **Final measured verification (2026-12-07, this branch, after the change):**
+  - `tools/scenario-check` → **exit 0, 8/8 pass** (7 executed, 1 structural — S3 and S7 pass).
+  - `python3 tools/continuity-check.test.py` → **57 passed, 0 failed** (T13 approved).
+  - `tools/continuity-check --repo .` → **exit 0**, `ok-with-warnings`, 0 errors, 15 warnings; this report remains `historical: true`.
+- §12 is retained as the record of the intermediate revert state and its measured consequence; this section supersedes it as the final state. §10 and §11 unchanged.
+- **PR #10** updated by pushing this commit; still unmerged; awaiting human review. No merge performed.
