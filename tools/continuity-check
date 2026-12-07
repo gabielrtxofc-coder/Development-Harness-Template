@@ -462,14 +462,15 @@ def reconcile_report(
         )
 
     # A record is historical when its outcome is already closed (accepted /
-    # complete). Historical records are evidence of the past: rewriting them is
-    # forbidden (continuity.md §4), so their Git anchors are reported as
-    # warnings and they never block a session.
-    # A closed record that is not the session's latest report is history: later
-    # work legitimately advanced the branch after it. The latest report is always
-    # reconciled strictly, even when its outcome is already Complete, because it
-    # describes the session running now.
-    is_historical = result["outcome_state"] in CLOSED_STATES and not is_latest
+    # complete), regardless of whether it is the latest report. A closed mission
+    # is finished: attributing the current session's workspace to it, or blocking
+    # on its Git anchors, is meaningless. Historical records are evidence of the
+    # past (continuity.md §4), so their Git-anchor and workspace findings are
+    # reported as warnings, never as blocking errors.
+    # Records with open outcomes (in-progress, blocked, awaiting-review, ...) are
+    # reconciled strictly, including the latest one: they describe sessions
+    # that may run now.
+    is_historical = result["outcome_state"] in CLOSED_STATES
     result["historical"] = is_historical
     finding_severity = "warning" if (legacy_record or is_historical) else "error"
 

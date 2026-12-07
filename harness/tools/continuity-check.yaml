@@ -28,7 +28,7 @@ description: >
   handoff whose expected commit is not checked out. Commits that only write\n  mission records (the delivery-report registration pattern, Core MISSION-006)\n  are classified separately (HEAD_DRIFT_REGISTRATION / EXPECTED_HEAD_ADVANCED_REGISTRATION,\n  warnings) instead of as unreported implementation drift. It never creates a state
   store, memory file, journal or session transcript (continuity.md §1
   prohibition); `--check-duplicates` actively detects such competing stores.
-  Historical records (closed outcome — `complete`/`accepted` — that is not the\n  latest report) are never rewritten by convention, so their findings are reported\n  as warnings and never block a session; the workspace-cleanliness, competing-store\n  and pending-work checks apply only to the latest report, which represents the\n  session running now.
+  Historical records (closed outcome — `complete`/`accepted` — regardless of\n  whether they are the latest report) are never rewritten by convention, so all\n  their findings are reported as warnings and never block a session; the next\n  session workspace is never attributed to a closed mission (the check reports\n  `worktree_anchor: skipped (historical record...)`). Records with open outcomes\n  (in-progress, blocked, awaiting-review) are reconciled strictly, and the\n  workspace attribution, pending-work and competing-store checks apply to the\n  latest open report only, which represents the session running now.
 operations:
   - name: check
     summary: Reconcile selected mission reports against the live Git work tree and return findings.
@@ -146,14 +146,14 @@ compatibility:
   hosts: [any-with-python3-and-git]
   os: [linux, macos]
   tested_on:
-    - "linux (Debian bookworm; python 3.11.2, git 2.39.5): tools/continuity-check.test.py — 50/50 assertions passed on 2026-12-07 (MISSION-004)"
+    - "linux (Debian bookworm; python 3.11.2, git 2.39.5): tools/continuity-check.test.py — 57/57 assertions passed on 2026-12-07 (MISSION-004 closure fix: closed records are always historical; T13 post-merge regression covers merge-then-closure-commit on main)"
   known_issues:
     - "Cannot validate report predictions that no artifact records (e.g. an intended design not written down); it reconciles anchors, structure and workspace state only."
     - "`HEAD_DRIFT_REGISTRATION` and `EXPECTED_HEAD_ADVANCED_REGISTRATION` are warnings, not silence: they mean only mission-record commits postdate the report. A report that should cover an implementation commit still needs updating."
     - "Remote divergence uses local remote-tracking refs; the tool never fetches, so a stale `origin/*` ref limits what it can observe."
 limits:
   timeout_default_s: 30
-  scope: "Read-only. One Git invocation per check with a 30 s timeout; reports are parsed as text (no Markdown library). Historical (accepted/complete) records yield warnings only; workspace cleanliness is checked for the latest report only."
+  scope: "Read-only. One Git invocation per check with a 30 s timeout; reports are parsed as text (no Markdown library). Closed (accepted/complete) records are always historical and yield warnings only; workspace attribution and pending-work accuracy are enforced for open records, with attribution applying to the latest open report only."
 errors:
   - code: continuity-check/REPORT_FRONT_MATTER_MISSING
     maps_to: PRECONDITION_FAILED

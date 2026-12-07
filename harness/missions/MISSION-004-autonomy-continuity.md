@@ -2,7 +2,7 @@
 id: "MISSION-004"
 title: "Autonomy and Continuity — demonstrably reliable autonomous execution and cross-session continuity"
 standard: "mission-standard/0.2"
-status: "issued"
+status: "accepted"
 harness: ["development-harness-template"]
 depends_on: ["MISSION-003"]
 ---

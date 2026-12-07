@@ -1,6 +1,6 @@
 # Development Harness Template — Architecture
 
-> **Status:** Accepted (MISSION-001, refined by MISSION-002, MISSION-003, and Phase 3 full-cycle implementation; decisions in [DECISIONS.md](DECISIONS.md), D-001 to D-007). This document describes the architecture: what is established, what is deliberately absent, and what is still open.
+> **Status:** Accepted (MISSION-001, refined by MISSION-002, MISSION-003, Phase 3 full-cycle implementation, and Phase 4 autonomy & continuity hardening; decisions in [DECISIONS.md](DECISIONS.md), D-001 to D-010). This document describes the architecture: what is established, what is deliberately absent, and what is still open.
 > **Scope:** this document specifies. There is no runtime or code associated with it.
 > **Entry point for agents:** [AGENTS.md](AGENTS.md) · **Manifest:** [harness/harness.yaml](harness/harness.yaml)
 
