@@ -128,6 +128,32 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def run_fixture_test(repo: Path, test_file: str = "test_calculator.py") -> tuple[int, str]:
+    """Run the fixture's native test suite; returns (exit_code, combined_output).
+
+    This is direct native execution on the host (testing.md §3, "Direct native
+    test execution"): the check is a real process with a real exit code, not a
+    dry run and not a config inspection. tools/verify is intentionally not used
+    here — its plain CLI fails closed (APPROVAL_REQUIRED) without a host approval
+    channel, and this scenario must not weaken that boundary.
+    """
+    # PYTHONDONTWRITEBYTECODE keeps the fixture tree free of session-created
+    # bytecode caches (execution-rules.md §6, transient artifact hygiene), so the
+    # continuity evidence after the fix reflects only intentional changes.
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = subprocess.run(
+        [sys.executable, test_file],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+    )
+    output = (proc.stdout + proc.stderr).strip()
+    return proc.returncode, output
+
+
 def write_report(
     repo: Path,
     *,
@@ -291,31 +317,73 @@ def s3_drift(root: Path, evidence: list[str]):
     return ok, {"exit": code, "codes": sorted(set(codes)), "newer_commits": newer}
 
 
+FIXTURE_CALCULATOR = "def add(a, b):\n    return a - b  # defect: verification must catch this\n"
+FIXTURE_CALCULATOR_FIXED = "def add(a, b):\n    return a + b\n"
+FIXTURE_TEST = """import sys
+sys.path.insert(0, ".")
+from calculator import add
+
+if add(2, 3) != 5:
+    print("FAIL: add(2, 3) returned", add(2, 3), "expected 5")
+    sys.exit(1)
+print("PASS: add(2, 3) == 5")
+sys.exit(0)
+"""
+
+
 @scenario("S4", "Failed verification and subsequent recovery", "A+B", "executed")
 def s4_failed_verification(root: Path, evidence: list[str]):
+    """Executes a real failing check, then a real passing re-check after the fix.
+
+    Phase 1 — fixture ships a defect and a native test; running the test fails
+    with a non-zero exit and an assertion message (initial failure captured).
+    Phase 2 — diagnose (root cause is the `return a - b` line), fix, commit, and
+    update the delivery report.
+    Phase 3 — the *same* command is re-run; it exits 0 (recovery captured).
+    Continuity evidence is supplementary: the report is updated to the fix
+    commit so continuity-check reports no implementation drift.
+    """
     repo = make_repo(root, "s4")
+    (repo / "calculator.py").write_text(FIXTURE_CALCULATOR, encoding="utf-8")
+    (repo / "test_calculator.py").write_text(FIXTURE_TEST, encoding="utf-8")
+    git(repo, "add", "calculator.py", "test_calculator.py")
+    git(repo, "commit", "--quiet", "-m", "feat: calculator with failing add()")
     write_report(repo, n=4, status="awaiting-review", stage="Complete — awaiting human review")
-    # Phase 1: verification fails — the tree is dirty while the report claims complete.
-    (repo / "regression.py").write_text("def broken(): return 1/0\n", encoding="utf-8")
-    code1, env1 = continuity(repo)
-    dirty1 = finding_codes(env1)
-    # Phase 2: diagnose -> fix -> verify cycle. The fix lands, and the session
-    # updates its own delivery report to record the new state (continuity.md §4:
-    # update the active record, never append a parallel one).
-    git(repo, "add", "regression.py")
-    git(repo, "commit", "--quiet", "-m", "fix: repair regression found by verification")
+
+    # Phase 1: execute the verification — it must FAIL (exit 1) and name the defect.
+    exit1, out1 = run_fixture_test(repo)
+
+    # Phase 2: diagnose -> fix -> commit; update the delivery report (continuity.md §4).
+    (repo / "calculator.py").write_text(FIXTURE_CALCULATOR_FIXED, encoding="utf-8")
+    git(repo, "add", "calculator.py")
+    git(repo, "commit", "--quiet", "-m", "fix: add() returned a - b; restore a + b")
     fix_sha = git(repo, "rev-parse", "HEAD")
     write_report(repo, n=4, status="awaiting-review", stage="Complete — awaiting human review", head=fix_sha)
-    code2, env2 = continuity(repo)
-    codes2 = finding_codes(env2)
-    ok = code1 == 1 and "WORKTREE_DIRTY" in dirty1 and error_findings(env2) == 0
-    evidence.append(f"pre-fix exit {code1}; codes={sorted(set(dirty1))}")
-    evidence.append(
-        "post-fix: fix committed and delivery report updated to the fix commit; "
-        f"exit {code2}; errors={error_findings(env2)}; codes={sorted(set(codes2))}"
+
+    # Phase 3: re-run the *same* verification — it must PASS (exit 0).
+    exit2, out2 = run_fixture_test(repo)
+
+    # Supplementary continuity evidence: no unreported implementation drift remains.
+    code3, env3 = continuity(repo)
+    codes3 = finding_codes(env3)
+
+    ok = (
+        exit1 != 0
+        and "FAIL: add(2, 3)" in out1
+        and exit2 == 0
+        and "PASS: add(2, 3)" in out2
+        and error_findings(env3) == 0
     )
-    return ok, {"pre_fix": {"exit": code1, "codes": sorted(set(dirty1))},
-                "post_fix": {"exit": code2, "codes": sorted(set(codes2)), "errors": error_findings(env2)}}
+    evidence.append(f"initial verification: python3 test_calculator.py — exit {exit1}; output: {out1!r}")
+    evidence.append("fix: calculator.py `a - b` -> `a + b`; fix commit " + fix_sha[:12] + "; delivery report updated")
+    evidence.append(f"re-verification (same command): exit {exit2}; output: {out2!r}")
+    evidence.append(f"continuity-check after report update: exit {code3}; errors={error_findings(env3)}; codes={sorted(set(codes3))}")
+    return ok, {
+        "initial_verification": {"command": "python3 test_calculator.py", "exit": exit1, "output": out1},
+        "fix_commit": fix_sha,
+        "re_verification": {"command": "python3 test_calculator.py", "exit": exit2, "output": out2},
+        "continuity_check": {"exit": code3, "errors": error_findings(env3), "codes": sorted(set(codes3))},
+    }
 
 
 @scenario("S5", "Repeated failure and loop-breaking contract", "A", "structural")

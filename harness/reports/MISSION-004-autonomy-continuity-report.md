@@ -46,6 +46,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 - `ba9a9e7` docs(harness): wire continuity-check and the handoff protocol into continuity.md
 - `0508fa4` docs(harness): integrate Phase 4 — entry points, decisions D-008..D-010, checks
 - `5c38e16` docs(harness): persist MISSION-004 mission record
+- S4 correction (PR #9 review): scenario now executes a real failing native verification before the fix and a passing re-verification after it — see §6
 
 ## 3. Acceptance Criteria Evaluation
 
@@ -53,7 +54,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 |---|---|---|---|
 | AC-1 | Autonomy defined and bounded consistently with existing permissions | Approved | `execution-rules.md` §11–§12 (decision authority unchanged; §2 autonomy, §9 authorization, §10 escalation intact); cross-linked from `development.md`, `recovery.md`, `testing.md`; boundary preserved (no new permissions granted anywhere) |
 | AC-2 | Continuity reconciliation is mechanical on this repository's records | Approved | `tools/continuity-check --repo .` runs and reports per-report findings; `python3 tools/continuity-check.test.py` → exit 0, 50 passed; repository run after report registration and branch publication: 5 reports checked, 0 error findings, 13 warnings (legacy/closed records plus `HEAD_DRIFT_REGISTRATION` for the report-registration commits) |
-| AC-3 | Eight scenarios defined with acceptance/rejection criteria; executables pass | Approved | `tools/scenario-check` → exit 0, 8/8 pass; modes: S1/S3/S4/S6/S7/S8 `executed`, S2 `partially executed` (detection executed; disposition simulated), S5 `structural`; `behavior-scenarios.md` defines IC/expected/acceptance/rejection/evidence per scenario |
+| AC-3 | Eight scenarios defined with acceptance/rejection criteria; executables pass | Approved | `tools/scenario-check` → exit 0, 8/8 pass; modes: S1/S3/S4/S6/S7/S8 `executed`, S2 `partially executed` (detection executed; disposition simulated), S5 `structural`; S4 (revised after PR #9 review) executes a real failing native test (`python3 test_calculator.py` → exit 1, `FAIL: add(2, 3) returned -1 expected 5`), applies the fix, and re-runs the identical command (→ exit 0, `PASS: add(2, 3) == 5`); `behavior-scenarios.md` defines IC/expected/acceptance/rejection/evidence per scenario |
 | AC-4 | Existing and new suites pass | Approved | env-check 53/53 (exit 0); verify 43/43 (exit 0); continuity-check 50/50 (exit 0); scenario-check 8/8 (exit 0) |
 | AC-5 | Manifest and tool contracts validate against pinned Core schemas | Approved | `check-jsonschema` vs pinned ref `f734ee80...`: `harness.yaml`, `env-check.yaml`, `verify.yaml`, `continuity-check.yaml`, `scenario-check.yaml` → 5× `ok -- validation done` |
 | AC-6 | Documentation describes implemented capabilities; limitations explicit | Approved | AGENTS.md (status, tools, verification, resume), ARCHITECTURE.md §7–§11, README.md status/documents, D-008…D-010; §7 below; `behavior-scenarios.md` §3 (mechanism vs cognition; fixtures vs scale) |
@@ -72,8 +73,8 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 | Environment readiness (tests) | `tools/env-check.test.sh` | Approved | 0 | 53 passed, 0 failed |
 | Project verifier (tests) | `python3 tools/verify.test.py` | Approved | 0 | 43 passed, 0 failed |
 | Continuity reconciler (tests) | `python3 tools/continuity-check.test.py` | Approved | 0 | 50 passed, 0 failed (T01–T12) |
-| Behavioral scenarios | `tools/scenario-check` | Approved | 0 | 8/8 pass — S1,S3,S4,S6,S7,S8 executed; S2 partially executed (detection); S5 structural |
-| Behavioral scenarios (JSON) | `tools/scenario-check --json` | Approved | 0 | `data.summary {total:8, passed:8, failed:0}` |
+| Behavioral scenarios | `tools/scenario-check` | Approved | 0 | 8/8 pass — S1,S3,S4,S6,S7,S8 executed; S2 partially executed (detection); S5 structural; S4 initial verification exit 1 (assertion captured), re-verification exit 0 |
+| Behavioral scenarios (JSON) | `tools/scenario-check --json` | Approved | 0 | `data.summary {total:8, passed:8, failed:0, executed:7, structural:1}` |
 | Verifier dry-run (config inspection only) | `tools/verify --path . --dry-run --json` | Approved (config only) | 0 | `ok:true`, `dry_run`, 4 checks listed as `not_run` (never counted as passed) |
 | Verifier plain CLI (non-dry-run) | `tools/verify --path . --json` | Not Executed (fail-closed) | 1 | `error.code: APPROVAL_REQUIRED` — expected without a host approval channel |
 | Schema validation (pinned Core ref) | `check-jsonschema --schemafile <pinned>/schemas/harness.schema.json harness/harness.yaml` | Approved | 0 | `ok -- validation done` |
@@ -94,12 +95,13 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 | `tools/continuity-check` argparse errors produced no JSON envelope | argparse printed to stderr, violating the contract's "stdout is the envelope" rule | `--help`/`--version` keep exit 0; all other argument errors emit `INVALID_INPUT` JSON envelope, exit 2 |
 | `scenario-check` S4 failed after first implementation | Fixture committed the fix but left the report pointing at the pre-fix commit — tool correctly reported drift | Fixture now models the real recovery cycle: fix commit **and** delivery-report update (continuity.md §4: update the active record); re-run: 8/8 pass |
 | `check-jsonschema` import failed | The outside-repository venv `~/.venvs/harness-validate` lost `check_jsonschema` | Reinstalled (`pip install check-jsonschema` into the same venv); not a repository dependency |
+| PR #9 review: S4 did not execute a verification — it flagged a dirty tree via continuity-check instead of failing a check | The fixture created a regression file but never ran a failing command | S4 rewritten to ship a defective `calculator.py` + native `test_calculator.py`; the scenario executes the test (exit 1, assertion output captured), diagnoses (`a - b` → `a + b`), commits the fix, updates the delivery report, re-runs the *identical* command (exit 0), and only then reconciles continuity (0 errors). Fixture test runs use `PYTHONDONTWRITEBYTECODE=1` (execution-rules.md §6 transient-artifact hygiene). `behavior-scenarios.md`, `scenario-check.yaml`, and this report updated |
 
 ## 7. Known Limitations and Remaining Risks
 
 - **Verified facts vs. hypotheses:**
   - *Verified:* all commands in §5 ran in this session on Linux (Debian bookworm, python 3.11.2, git 2.39.5); the 154 assertions/verdicts above are observed output, not expectation.
-  - *Hypotheses / unverified:* behavior of the continuity architecture under merge conflicts, shallow clones, partial checkouts, or concurrently edited reports (approximated only via `BASE_COMMIT_UNRESOLVED`-class findings); real-project workload (multi-day missions, tens of reports); agent dispositions in S2/S5/S6 (see below).
+  - *Hypotheses / unverified:* behavior of the continuity architecture under merge conflicts, shallow clones, partial checkouts, or concurrently edited reports (approximated only via `BASE_COMMIT_UNRESOLVED`-class findings); real-project workload (multi-day missions, tens of reports); agent dispositions in S2/S5/S6 (see below). (S4's verification cycle itself is not a hypothesis — the failing and passing runs are both executed and captured in the scenario's evidence payload.)
 - **Known limitations:**
   - No agent runtime exists (by design). S2's complete-vs-discard disposition, S5's hypothesis selection, and S6's escalation-message quality are **not executed**; S5 asserts the normative contract structurally. Scenario modes are labelled in every envelope and in `behavior-scenarios.md` — none of these halves is evidence of cognition.
   - Fixtures validate **mechanism, not scale**; they do not simulate real Git topologies (criss-cross merges, force-pushed branches elsewhere).

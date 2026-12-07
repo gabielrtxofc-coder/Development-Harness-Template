@@ -16,7 +16,9 @@ description: >
   the Harness repository), runs the real Harness tools against them —
   tools/continuity-check for S1 (cold-session recovery), S2 (interrupted
   implementation, detection half), S3 (post-report drift), S4 (failed
-  verification with fix-and-re-verify), S7 (pre-existing work preservation) and
+  verification: a real native test is executed and observed failing, then the
+  identical command is re-run after the fix and observed passing),
+  S7 (pre-existing work preservation) and
   S8 (session handoff, three phases); tools/verify for S6 (fail-closed
   APPROVAL_REQUIRED on plain CLI with no host approval channel) — and asserts
   the normative loop-breaking contract structurally for S5. Each scenario
@@ -113,7 +115,7 @@ compatibility:
   hosts: [any-with-python3-and-git]
   os: [linux, macos]
   tested_on:
-    - "linux (Debian bookworm; python 3.11.2, git 2.39.5): tools/scenario-check — 8/8 scenarios passed on 2026-12-07 (MISSION-004)"
+    - "linux (Debian bookworm; python 3.11.2, git 2.39.5): tools/scenario-check — 8/8 scenarios passed on 2026-12-07 (MISSION-004 revision, PR #9 review: S4 now executes a real failing native test)"
   known_issues:
     - "S2 disposition decision, S5 agent loop behavior, and S6 escalation-message quality cannot be executed without an agent runtime (which this Harness does not create); they are asserted structurally or labelled simulated in the evidence."
     - "Fixtures validate mechanism, not scale; concurrent checkouts and merge conflicts are approximated only through continuity-check findings."

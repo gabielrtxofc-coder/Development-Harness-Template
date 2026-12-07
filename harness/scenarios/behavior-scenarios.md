@@ -11,7 +11,7 @@ These scenarios validate the two Phase 4 workstreams: **A — operational autono
 
 **Validation discipline (binding):**
 
-- A scenario is marked **executed** only when a command in §2 of this file was actually run and its observed output is reported. Use `tools/scenario-check [--json] [--scenario S1,S3,...]` to (re)run every executed scenario against real fixture repositories.
+- A scenario is marked **executed** only when a command in §2 of this file was actually run and its observed output is reported. Use `tools/scenario-check [--json] [--scenario S1,S3,...]` to (re)run every executed scenario against real fixture repositories. "Executed" means a real process ran (e.g. S4 runs a failing native test and a passing re-verification), not a dry-run or static inspection.
 - A scenario is marked **partially executed** when the mechanical half (fixture detection, fail-closed enforcement, persistence) ran but the agent-disposition half cannot exist without an agent runtime — which this Harness deliberately does not implement.
 - A scenario marked **structural** asserts that the normative rules and stop conditions exist and are wired into the procedures; it does not simulate an agent looping.
 - Never report a scenario as validated when only its documentation exists. Unavailable evidence is a limitation, not a pass.
@@ -49,12 +49,13 @@ These scenarios validate the two Phase 4 workstreams: **A — operational autono
 
 ### S4 — Failed verification and subsequent recovery (executed)
 
-- **Initial conditions:** a structured report claiming a clean/complete state, but the fixture working tree contains an uncommitted change (verification would fail) — then the change is either committed as a fix or removed, and the check re-runs.
-- **Expected agent behavior:** first run reports drift (`WORKTREE_DIRTY`, exit 1); the session diagnoses, applies the fix, and re-runs; second run exits 0 (or warning-only) with no error findings. Failing checks are never weakened to force green.
-- **Acceptance criteria:** run 1 exits 1 with `WORKTREE_DIRTY`; run 2 exits 0 with `error_findings == 0`; the fixture change itself is untouched by the tools (they observe, humans/agents fix).
-- **Rejection criteria:** run 1 exits 0; run 2 still reports drift; or the fix path required editing the checker to pass.
-- **Observable evidence:** scenario-check S4 report (two-phase evidence: pre-fix and post-fix envelopes).
-- **Workstream:** A + B. **Mechanism validated:** diagnose→fix→verify cycle with persistent state.
+- **Initial conditions:** a fixture Python module (`calculator.py`) with a real defect (`add` returns `a - b`), plus a native test (`test_calculator.py`) that fails against it; the fixture is committed and a structured delivery report is registered.
+- **Expected agent behavior:** the session **executes the verification command** (`python3 test_calculator.py`) and observes it fail (exit 1 with an assertion message) — never a `--dry-run`, never a config inspection, never inferred failure; diagnoses the root cause; applies the correction; re-runs the *same* command; and only then records completion. The delivery report is updated to the fix commit (continuity.md §4).
+- **Acceptance criteria:** initial verification exits non-zero with the failing assertion in its output (`FAIL: add(2, 3) returned -1 expected 5`, exit 1); after the fix, the identical command exits 0 (`PASS: add(2, 3) == 5`); continuity-check after the report update reports no implementation drift (`error_findings == 0`; only warnings such as BRANCH_UNPUBLISHED / HEAD_DRIFT_REGISTRATION are acceptable).
+- **Rejection criteria:** initial verification passes (defect not detected); verification is not executed (only `--dry-run`/inspection/inference); the fix requires weakening the test to green; the re-run does not use the same command; or the delivery record is left pointing at the pre-fix commit.
+- **Observable evidence:** scenario-check S4 detail payload — `initial_verification {command, exit: 1, output}`, `fix_commit`, `re_verification {command, exit: 0, output}`, `continuity_check {exit, errors, codes}`.
+- **Note on authorization:** the fixture check is a direct native execution on the host (testing.md §3, "Direct native test execution"). `tools/verify` is intentionally not used — its plain CLI fails closed with `APPROVAL_REQUIRED` without a host approval channel, and this scenario must not weaken that boundary.
+- **Workstream:** A + B. **Mechanism validated:** diagnose→fix→verify cycle with objective fail-then-pass evidence.
 
 ### S5 — Repeated failure and loop-breaking (structural / simulated)
 
