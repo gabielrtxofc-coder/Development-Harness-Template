@@ -38,7 +38,7 @@ head_commit: "132d527f33141812e575d912604a088e8fd0aec6"
 | `project.json` | modified | Registers `continuity-check-tests` and `scenario-check-tests` (4 checks total) |
 | `.gitignore` | created | `__pycache__/`, `*.pyc` (workspace hygiene) |
 
-Commits (all on `arena/03adf02d-development-harness-template`):
+Commits (implementation & review corrections; record-only report-registration commits follow the last substantive entry — see §8 — all on `arena/03adf02d-development-harness-template`):
 
 - `b7949ac` feat(harness): define operational autonomy — decomposition, replanning and loop-breaking
 - `747eb18` feat(tools): add continuity-check — mechanical report-vs-Git reconciliation
@@ -118,7 +118,7 @@ Commits (all on `arena/03adf02d-development-harness-template`):
 
 - **Branch:** `arena/03adf02d-development-harness-template` (session branch; not merged)
 - **Base commit:** `62575f1372a0b6e506b767856ba0a96939d4616f` (`main` at branch creation; `main == origin/main` at that commit, verified by fetch before work began)
-- **Commits created:** full list in §2 (`git log main..HEAD`; 11 commits at the time of writing). `head_commit` above points at `1d18697`; commits registering/amending this report after that point are record-only and classified `HEAD_DRIFT_REGISTRATION` (warning) by continuity-check (D-009). The report-figures sync for this cleanup is the final documentation commit
+- **Commits created:** full list in §2 (`git log main..HEAD`; `head_commit` above points at `1d18697`). Commits registering/amending this report after that point are record-only and classified `HEAD_DRIFT_REGISTRATION` (warning) by continuity-check (D-009). The final doc-sync commit for this cleanup only touches this report
 - **Remote / publication state:** branch pushed to `origin` (tracking set), Pull Request [#9](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/9) open for review; **not merged into `main`** (human decision, per mission and G-1)
 - **Working tree & diff summary:** clean at implementation commits; only in-scope paths changed (19 files, +3136/−20 — GitHub PR #9 comparison / local `git diff --shortstat main...HEAD`, verified 2026-12-07; figures exclude the final doc-sync commit, which only touches this report); pre-existing baseline (none dirty at start; no unrelated files touched) preserved
 
