@@ -38,7 +38,9 @@ head_commit: "132d527f33141812e575d912604a088e8fd0aec6"
 | `project.json` | modified | Registers `continuity-check-tests` and `scenario-check-tests` (4 checks total) |
 | `.gitignore` | created | `__pycache__/`, `*.pyc` (workspace hygiene) |
 
-Commits (implementation & review corrections; record-only report-registration commits follow the last substantive entry — see §8 — all on `arena/03adf02d-development-harness-template`):
+Commits (two classes, in branch order; `git log main..HEAD` is authoritative for the full range):
+
+Substantive (deliverables — code, tests, contracts, procedures, policies, mission record):
 
 - `b7949ac` feat(harness): define operational autonomy — decomposition, replanning and loop-breaking
 - `747eb18` feat(tools): add continuity-check — mechanical report-vs-Git reconciliation
@@ -46,11 +48,19 @@ Commits (implementation & review corrections; record-only report-registration co
 - `ba9a9e7` docs(harness): wire continuity-check and the handoff protocol into continuity.md
 - `0508fa4` docs(harness): integrate Phase 4 — entry points, decisions D-008..D-010, checks
 - `5c38e16` docs(harness): persist MISSION-004 mission record
+- `132d527` test(scenarios): S4 executes a real failing verification, then re-verifies after the fix (PR #9 review)
+
+Report-registration / documentation-only (each touches only `harness/reports/MISSION-004-autonomy-continuity-report.md`; record-only per D-009, classified `HEAD_DRIFT_REGISTRATION` — warnings, never drift errors):
+
 - `99eab57` docs: register MISSION-004 delivery report
 - `49616ca` docs: link MISSION-004 delivery report to PR #9
 - `dcce7bd` docs: sync report figures with post-publication state
-- `132d527` test(scenarios): S4 executes a real failing verification, then re-verifies after the fix (PR #9 review)
 - `1d18697` docs: point MISSION-004 report head_commit at the S4 correction commit
+- `bd8328c` docs: synchronize delivery report with post-S4 state
+- `6611fd4` docs: remove pinned commit count from MISSION-004 report (source of truth: git log main..HEAD)
+- `f9a864a` docs: generalize diff-figures exclusion note to doc-sync commits (plural)
+
+The **deliberate checkpoint** for this report is `132d527` (the last substantive commit); the front matter's `head_commit` and §8 both describe that checkpoint. The registration chain above it grows only this report and is intentionally not folded into the checkpoint — see §8 for why.
 
 ## 3. Acceptance Criteria Evaluation
 
@@ -118,9 +128,11 @@ Commits (implementation & review corrections; record-only report-registration co
 
 - **Branch:** `arena/03adf02d-development-harness-template` (session branch; not merged)
 - **Base commit:** `62575f1372a0b6e506b767856ba0a96939d4616f` (`main` at branch creation; `main == origin/main` at that commit, verified by fetch before work began)
-- **Commits created:** full list in §2 (`git log main..HEAD`; `head_commit` above points at `1d18697`). Commits registering/amending this report after that point are record-only and classified `HEAD_DRIFT_REGISTRATION` (warning) by continuity-check (D-009). The final doc-sync commit for this cleanup only touches this report
+- **Deliberate checkpoint:** the front matter's `head_commit` (`132d527`, full SHA `132d527f33141812e575d912604a088e8fd0aec6`) is a fixed reference point, not merely "whatever is latest": it is the last commit that changes anything other than this delivery report (the S4 correction). The report describes the delivery as of that checkpoint. This avoids an endless self-updating report loop: any later edit of this file would otherwise invalidate the very figures the file pinned. Commits after the checkpoint are the record-only registration chain listed in §2; they modify only this report, add no implementation/tests/decisions, and are classified `HEAD_DRIFT_REGISTRATION` (warnings) by continuity-check (D-009).
+- **Checkpoint figures (reproducible, immutable):** at `132d527` the branch diff vs `main` is **19 files, +3136/−20** (`git diff --shortstat main...132d527`; verified 2026-12-07).
+- **Live PR #9 figures:** the comparison changes only through the record-only registration chain, so its numbers grow by the doc-only sync commits. The live figures as of the final verification in the delivery session (after the doc-sync push) are reported in the PR #9 description, which is pinned outside the repository diff and therefore exact at verification time; they were **19 files, +3140/−20 with 14 commits at `f9a864a`** and grow only by subsequent record-only commits. `git log main..HEAD` is authoritative for the full range; PR #9 is authoritative for the live comparison. The report intentionally does not pin live totals (self-reference); it pins the reproducible checkpoint and points at the live source.
 - **Remote / publication state:** branch pushed to `origin` (tracking set), Pull Request [#9](https://github.com/gabielrtxofc-coder/Development-Harness-Template/pull/9) open for review; **not merged into `main`** (human decision, per mission and G-1)
-- **Working tree & diff summary:** clean at implementation commits; only in-scope paths changed (19 files, +3136/−20 — GitHub PR #9 comparison / local `git diff --shortstat main...HEAD`, verified 2026-12-07; figures exclude the final doc-sync commits, which only touch this report); pre-existing baseline (none dirty at start; no unrelated files touched) preserved
+- **Working tree & diff summary:** clean at every commit listed; only in-scope paths changed; pre-existing baseline (none dirty at start; no unrelated files touched) preserved. Repository-wide file/line counts above are stated for the checkpoint and for the live comparison separately, never mixed
 
 ## 9. Continuity State and Next Steps
 
