@@ -4,16 +4,41 @@
     {
       "id": "env-check-tests",
       "kind": "test",
-      "command": ["tools/env-check.test.sh"],
+      "command": [
+        "tools/env-check.test.sh"
+      ],
       "cwd": ".",
       "timeout_s": 30
     },
     {
       "id": "verify-tests",
       "kind": "test",
-      "command": ["python3", "tools/verify.test.py"],
+      "command": [
+        "python3",
+        "tools/verify.test.py"
+      ],
       "cwd": ".",
       "timeout_s": 60
+    },
+    {
+      "id": "continuity-check-tests",
+      "kind": "test",
+      "command": [
+        "python3",
+        "tools/continuity-check.test.py"
+      ],
+      "cwd": ".",
+      "timeout_s": 120
+    },
+    {
+      "id": "scenario-check-tests",
+      "kind": "test",
+      "command": [
+        "tools/scenario-check",
+        "--json"
+      ],
+      "cwd": ".",
+      "timeout_s": 180
     }
   ]
 }
