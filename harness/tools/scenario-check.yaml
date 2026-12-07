@@ -1,0 +1,143 @@
+# Tool contract: scenario-check (tool-contract/0.1).
+# Code: tools/scenario-check (Python 3 stdlib). Docs: harness/scenarios/behavior-scenarios.md.
+# Reference: TOOL_CONTRACTS.md at the pinned Core ref (see harness/harness.yaml).
+# Schema validation: see ARCHITECTURE.md, section 9.
+
+contract: tool-contract/0.1
+id: scenario-check
+name: Behavioral Scenario Runner
+version: 0.1.0
+kind: tool
+provided_by: functional:development-harness-template
+summary: Executes the MISSION-004 behavioral validation scenarios against throwaway fixture repositories and reports objective pass/fail evidence per scenario.
+description: >
+  Behavioral validation for operational autonomy and cross-session continuity.
+  Builds minimal fixture repositories in a temporary directory (never touching
+  the Harness repository), runs the real Harness tools against them —
+  tools/continuity-check for S1 (cold-session recovery), S2 (interrupted
+  implementation, detection half), S3 (post-report drift), S4 (failed
+  verification: a real native test is executed and observed failing, then the
+  identical command is re-run after the fix and observed passing),
+  S7 (pre-existing work preservation) and
+  S8 (session handoff, three phases); tools/verify for S6 (fail-closed
+  APPROVAL_REQUIRED on plain CLI with no host approval channel) — and asserts
+  the normative loop-breaking contract structurally for S5. Each scenario
+  reports mode (executed, partially executed, or structural), its acceptance
+  criteria results, and its evidence. Never claims an executed result for
+  behavior that cannot run without an agent runtime; those portions are
+  explicitly labelled simulated in the envelope and in
+  harness/scenarios/behavior-scenarios.md.
+operations:
+  - name: check
+    summary: Run the selected behavioral scenarios in fixture repositories and return per-scenario results.
+    risk: execute
+    idempotent: true
+    input:
+      type: object
+      properties:
+        scenario:
+          type: string
+          description: "Comma-separated scenario ids to run (CLI --scenario, e.g. S1,S3). Default: all eight."
+        keep_fixtures:
+          type: boolean
+          description: "Keep the temporary fixture directory and print its path to stderr (CLI --keep-fixtures). Default false."
+      additionalProperties: false
+    output:
+      type: object
+      description: Overall verdict plus per-scenario results. Also returned on failure (with ok false).
+      properties:
+        status:
+          type: string
+          enum: [ok, failed]
+        scenarios:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              title: { type: string }
+              workstream: { type: string }
+              mode:
+                type: string
+                enum: [executed, partially executed, structural]
+              result:
+                type: string
+                enum: [pass, fail]
+              duration_ms: { type: integer }
+              evidence:
+                type: array
+                items: { type: string }
+              details: { type: object }
+        summary:
+          type: object
+          properties:
+            total: { type: integer }
+            passed: { type: integer }
+            failed: { type: integer }
+            executed: { type: integer }
+            structural: { type: integer }
+        limitations:
+          type: array
+          items: { type: string }
+    side_effects:
+      - "Creates and removes a temporary directory (tempfile.mkdtemp, prefix scenario-check-) containing throwaway Git fixture repositories. With --keep-fixtures the directory is kept and its path printed to stderr."
+      - "Spawns tools/continuity-check and tools/verify against the fixtures only."
+    evidence: [command, observation]
+interfaces:
+  cli:
+    command: tools/scenario-check
+    invocation: "tools/scenario-check [--json] [--scenario S1,S3]... [--keep-fixtures] [--help] [--version]"
+    output: json
+requirements:
+  runtime: [{ name: python3, version: ">=3.10 (stdlib only)" }]
+  os: [linux, macos]
+  host_capabilities: [host.shell, host.vcs]
+  network: none
+  network_hosts: []
+  credentials: []
+permissions:
+  filesystem:
+    read:
+      - "${workspace}/tools/** (invokes continuity-check and verify)"
+      - "${workspace}/harness/policies/execution-rules.md and harness/procedures/{development,recovery}.md (S5 structural assertions)"
+      - "${workspace}/harness/tools/*.yaml and harness/scenarios/behavior-scenarios.md (context only)"
+    write: []
+  process:
+    spawns: true
+    commands:
+      - "git init/add/commit/rev-parse/rev-list/log (fixtures only, fixed argv lists, shell=False, GIT_CONFIG_GLOBAL=/dev/null)"
+      - "python3 tools/continuity-check --repo <fixture>"
+      - "python3 tools/verify --path <fixture>"
+  network: { egress: none }
+  external_effects: []
+  max_risk: execute
+compatibility:
+  hosts: [any-with-python3-and-git]
+  os: [linux, macos]
+  tested_on:
+    - "linux (Debian bookworm; python 3.11.2, git 2.39.5): tools/scenario-check — 8/8 scenarios passed on 2026-12-07 (MISSION-004 revision, PR #9 review: S4 now executes a real failing native test)"
+  known_issues:
+    - "S2 disposition decision, S5 agent loop behavior, and S6 escalation-message quality cannot be executed without an agent runtime (which this Harness does not create); they are asserted structurally or labelled simulated in the evidence."
+    - "Fixtures validate mechanism, not scale; concurrent checkouts and merge conflicts are approximated only through continuity-check findings."
+limits:
+  timeout_default_s: 180
+  scope: "Executed scenarios run against throwaway fixtures only; no files in the Harness repository are created, modified or deleted. Each git operation in a fixture has a 60 s timeout; the whole tool has a 180 s per-scenario budget."
+errors:
+  - code: scenario-check/INVALID_INPUT
+    maps_to: INVALID_INPUT
+    description: Unknown scenario id or unparseable arguments (exit 2). The envelope is always valid JSON.
+license:
+  spdx: MIT
+  origin: "https://github.com/gabielrtxofc-coder/Development-Harness-Template"
+owner: gabielrtxofc-coder
+docs: "tools/scenario-check --help; harness/scenarios/behavior-scenarios.md"
+examples:
+  - name: all-scenarios
+    command: "tools/scenario-check"
+    expects: "exit 0; envelope ok:true; data.summary.failed == 0; every scenario lists evidence"
+  - name: single-scenario
+    command: "tools/scenario-check --scenario S6 --json"
+    expects: "exit 0; data.scenarios has one entry with mode executed and result pass"
+  - name: unknown-scenario
+    command: "tools/scenario-check --scenario S99"
+    expects: "exit 2; envelope ok:false; error.code INVALID_INPUT"

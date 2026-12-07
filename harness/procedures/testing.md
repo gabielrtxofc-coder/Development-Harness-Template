@@ -48,12 +48,14 @@ checks:
      - `not_run`: skipped (e.g. `--dry-run`, `--fail-fast`, missing optional dependency) — never count as passed.
    - If a failure is unexpected or its cause is unclear, switch to the [debugging](debugging.md) procedure rather than guessing.
 
-5. **Fix in-scope problems and re-verify.**
+5. **For behavioral (agent-behavior) validation**, use the objective scenarios in [harness/scenarios/behavior-scenarios.md](../scenarios/behavior-scenarios.md) and the executable suite `tools/scenario-check` — they replay cold-start recovery, drift, handoff, loop-breaking, and authorization boundaries against real fixture repositories, with acceptance/rejection criteria and evidence. Never report a scenario as validated if it was only documented.
+
+6. **Fix in-scope problems and re-verify.**
    - Fix defects within the mission's authorized scope.
    - After any fix, re-run the failing check **and** the broader regression suite to confirm the fix did not break anything else.
    - Do not modify or weaken a test solely to make a failing check turn green unless the test itself was demonstrably wrong relative to the specification.
 
-6. **Report evidence clearly.**
+7. **Report evidence clearly.**
    - State the exact commands run, counts (`passed`, `failed`, `timed_out`, `error`, `not_run`), and any coverage gaps or environment limitations.
 
 ## Known pitfalls

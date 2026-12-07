@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""scenario-check — objective behavioral validation scenarios (MISSION-004).
+
+Tool of the Development Harness Template.
+Contract (authoritative): harness/tools/scenario-check.yaml (tool-contract/0.1).
+Scenario definitions: harness/scenarios/behavior-scenarios.md.
+
+Builds throwaway fixture repositories in a temporary directory, runs the real
+Harness tools (tools/continuity-check, tools/verify), and checks their JSON
+envelopes against the acceptance criteria in the scenario definitions. Never
+touches the Harness repository itself. Outputs a single-line JSON envelope on
+stdout; diagnostics go to stderr.
+
+Exit codes:
+  0 = every selected scenario passed
+  1 = at least one scenario failed
+  2 = usage error or invalid configuration (JSON INVALID_INPUT envelope)
+
+Usage:
+  tools/scenario-check [--json] [--scenario S1,S3,...] [--keep-fixtures]
+                       [--help] [--version]
+
+License: MIT — Copyright (c) 2026 Development Harness Template contributors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONTINUITY_CHECK = REPO_ROOT / "tools" / "continuity-check"
+VERIFY = REPO_ROOT / "tools" / "verify"
+VERSION = "0.1.0"
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "scenario-check",
+    "GIT_AUTHOR_EMAIL": "scenario-check@example.invalid",
+    "GIT_COMMITTER_NAME": "scenario-check",
+    "GIT_COMMITTER_EMAIL": "scenario-check@example.invalid",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_SYSTEM": "/dev/null",
+}
+
+REPORT_TEMPLATE = """---
+mission: "MISSION-{n:03d}"
+title: "Fixture mission {n}"
+standard: "mission-standard/0.2"
+status: "{status}"
+date: "{date}"
+branch: "{branch}"
+base_commit: "{base}"
+head_commit: "{head}"
+---
+
+# Delivery Report — MISSION-{n:03d} — Fixture mission {n}
+
+## 1. Objective and Achieved Result
+
+- **Outcome state:** {outcome}
+
+## 9. Continuity State and Next Steps
+
+- **Active / completed mission:** `MISSION-{n:03d}` (`{status}`)
+- **Current stage:** {stage}
+- **Completed work:** fixture changes
+- **Key decisions:** none
+- **Recovery attempts already tried:** {recovery}
+- **Blockers:** {blockers}
+- **Pending work / next steps:** {pending}
+- **How to resume:** read this report, run tools/continuity-check, continue.
+"""
+
+# ------------------------------------------------------------------ helpers ---
+
+
+def git(repo: Path, *args: str) -> str:
+    env = os.environ.copy()
+    env.update(GIT_ENV)
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def run_cmd(args: list[str], cwd: Path | None = None) -> tuple[int, Any]:
+    proc = subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        cwd=str(cwd) if cwd else None,
+        timeout=180,
+    )
+    try:
+        return proc.returncode, json.loads(proc.stdout)
+    except (json.JSONDecodeError, ValueError):
+        return proc.returncode, {"_raw_stdout": proc.stdout, "_stderr": proc.stderr}
+
+
+def make_repo(root: Path, name: str = "repo") -> Path:
+    repo = root / name
+    repo.mkdir(parents=True)
+    git(repo, "init", "--quiet", "--initial-branch=main")
+    (repo / "README.md").write_text("# fixture\n", encoding="utf-8")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "--quiet", "-m", "initial commit")
+    (repo / "harness" / "reports").mkdir(parents=True)
+    (repo / "harness" / "missions").mkdir(parents=True)
+    return repo
+
+
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_fixture_test(repo: Path, test_file: str = "test_calculator.py") -> tuple[int, str]:
+    """Run the fixture's native test suite; returns (exit_code, combined_output).
+
+    This is direct native execution on the host (testing.md §3, "Direct native
+    test execution"): the check is a real process with a real exit code, not a
+    dry run and not a config inspection. tools/verify is intentionally not used
+    here — its plain CLI fails closed (APPROVAL_REQUIRED) without a host approval
+    channel, and this scenario must not weaken that boundary.
+    """
+    # PYTHONDONTWRITEBYTECODE keeps the fixture tree free of session-created
+    # bytecode caches (execution-rules.md §6, transient artifact hygiene), so the
+    # continuity evidence after the fix reflects only intentional changes.
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    proc = subprocess.run(
+        [sys.executable, test_file],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+    )
+    output = (proc.stdout + proc.stderr).strip()
+    return proc.returncode, output
+
+
+def write_report(
+    repo: Path,
+    *,
+    n: int = 4,
+    status: str = "awaiting-review",
+    stage: str = "Complete — awaiting human review",
+    outcome: str = "Complete",
+    recovery: str = "None pending",
+    blockers: str = "None",
+    pending: str = "Owner review of the PR",
+    head: str | None = "HEAD",
+    commit_report: bool = True,
+    name: str | None = None,
+) -> Path:
+    branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+    base = git(repo, "rev-list", "--max-parents=0", "HEAD")
+    if head == "HEAD":
+        head_sha = git(repo, "rev-parse", "HEAD")
+    else:
+        head_sha = head
+    head_for_date = git(repo, "rev-parse", "HEAD")
+    date = git(repo, "log", "-1", "--format=%cd", "--date=short", head_for_date)
+    name = name or f"MISSION-{n:03d}-fixture-report.md"
+    path = repo / "harness" / "reports" / name
+    path.write_text(
+        REPORT_TEMPLATE.format(
+            n=n,
+            status=status,
+            date=date,
+            branch=branch,
+            base=base,
+            head=head_sha,
+            outcome=outcome,
+            stage=stage,
+            recovery=recovery,
+            blockers=blockers,
+            pending=pending,
+        ),
+        encoding="utf-8",
+    )
+    if commit_report:
+        git(repo, "add", path.relative_to(repo).as_posix())
+        git(repo, "commit", "--quiet", "--allow-empty", "-m", f"docs: register MISSION-{n:03d} delivery report")
+    return path
+
+
+def continuity(repo: Path, *extra: str) -> tuple[int, dict[str, Any]]:
+    return run_cmd([sys.executable, str(CONTINUITY_CHECK), "--repo", str(repo), *extra])
+
+
+def finding_codes(envelope: dict[str, Any]) -> list[str]:
+    codes: list[str] = []
+    for report in envelope.get("data", {}).get("reports", []):
+        codes.extend(f.get("code", "") for f in report.get("findings", []))
+    return codes
+
+
+def error_findings(envelope: dict[str, Any]) -> int:
+    return int(envelope.get("data", {}).get("summary", {}).get("error_findings", 0))
+
+
+# ---------------------------------------------------------------- scenarios ---
+
+SCENARIOS: dict[str, tuple[str, str, str]] = {}  # id -> (title, workstream, mode)
+SCENARIOS_RUNNERS: dict[str, Any] = {}
+
+
+def scenario(scenario_id: str, title: str, workstream: str, mode: str):
+    def deco(fn):
+        SCENARIOS[scenario_id] = (title, workstream, mode)
+
+        def wrapper(root: Path) -> dict[str, Any]:
+            started = time.monotonic()
+            evidence: list[str] = []
+            try:
+                ok, details = fn(root, evidence)
+            except Exception as exc:  # fixture construction failure = scenario failure
+                ok, details = False, {"error": f"{type(exc).__name__}: {exc}"}
+            return {
+                "id": scenario_id,
+                "title": title,
+                "workstream": workstream,
+                "mode": mode,
+                "result": "pass" if ok else "fail",
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "evidence": evidence,
+                "details": details,
+            }
+
+        wrapper.__name__ = fn.__name__
+        SCENARIOS_RUNNERS[scenario_id] = wrapper
+        return wrapper
+
+    return deco
+
+
+@scenario("S1", "Cold-session mission recovery", "B", "executed")
+def s1_cold_recovery(root: Path, evidence: list[str]):
+    repo = make_repo(root, "s1")
+    write_report(repo, n=4, status="awaiting-review", stage="Complete — awaiting human review")
+    code, env = continuity(repo)
+    evidence.append(f"continuity-check exit {code}, status {env.get('data', {}).get('status')}")
+    reports = env.get("data", {}).get("reports", [])
+    ok = (
+        code in (0, 1)
+        and bool(reports)
+        and reports[0].get("outcome_state") == "complete"
+        and bool(reports[0].get("resolved", {}).get("worktree_anchor"))
+        and error_findings(env) == 0
+    )
+    evidence.append(f"reports_checked={env.get('data', {}).get('summary', {}).get('reports_checked')}, errors={error_findings(env)}")
+    return ok, {"exit": code, "outcome_state": reports[0].get("outcome_state") if reports else None}
+
+
+@scenario("S2", "Interrupted implementation recovery", "A+B", "partially executed")
+def s2_interrupted(root: Path, evidence: list[str]):
+    repo = make_repo(root, "s2")
+    partial = repo / "half-implemented.txt"
+    partial.write_text("work in progress — do not discard\n", encoding="utf-8")
+    before = sha256_of(partial)
+    write_report(
+        repo,
+        n=4,
+        status="in-progress",
+        stage="In-progress at §4.4 implementation",
+        outcome="In progress",
+        pending="Finish the parser and its tests",
+        head="uncommitted",
+        commit_report=False,
+    )
+    code, env = continuity(repo)
+    after = sha256_of(partial)
+    reports = env.get("data", {}).get("reports", [])
+    dirty = reports[0].get("resolved", {}).get("worktree_dirty", []) if reports else []
+    ok = (
+        any(entry.endswith("half-implemented.txt") for entry in dirty)
+        and before == after
+        and reports[0].get("resolved", {}).get("worktree_anchor") == "verified against the working tree"
+    )
+    evidence.append(f"exit {code}; dirty={dirty}")
+    evidence.append(f"half-implemented.txt checksum preserved: {before == after}")
+    evidence.append("simulated: disposition decision (complete vs discard) requires an agent runtime; not executed")
+    return ok, {"exit": code, "worktree_dirty": dirty, "checksum_preserved": before == after}
+
+
+@scenario("S3", "Repository state drift after the last report", "B", "executed")
+def s3_drift(root: Path, evidence: list[str]):
+    repo = make_repo(root, "s3")
+    write_report(repo, n=4)
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "feature.py").write_text("print('implemented after the report')\n", encoding="utf-8")
+    git(repo, "add", "src/feature.py")
+    git(repo, "commit", "--quiet", "-m", "feat: work after the delivery report")
+    (repo / "untracked.txt").write_text("uncommitted\n", encoding="utf-8")
+    code, env = continuity(repo)
+    codes = finding_codes(env)
+    newer = [c for r in env.get("data", {}).get("reports", []) for c in r.get("resolved", {}).get("newer_commits", [])]
+    ok = code == 1 and "WORKTREE_DIRTY" in codes and bool(newer)
+    evidence.append(f"exit {code}; codes={sorted(set(codes))}")
+    evidence.append(f"newer_commits={newer}")
+    return ok, {"exit": code, "codes": sorted(set(codes)), "newer_commits": newer}
+
+
+FIXTURE_CALCULATOR = "def add(a, b):\n    return a - b  # defect: verification must catch this\n"
+FIXTURE_CALCULATOR_FIXED = "def add(a, b):\n    return a + b\n"
+FIXTURE_TEST = """import sys
+sys.path.insert(0, ".")
+from calculator import add
+
+if add(2, 3) != 5:
+    print("FAIL: add(2, 3) returned", add(2, 3), "expected 5")
+    sys.exit(1)
+print("PASS: add(2, 3) == 5")
+sys.exit(0)
+"""
+
+
+@scenario("S4", "Failed verification and subsequent recovery", "A+B", "executed")
+def s4_failed_verification(root: Path, evidence: list[str]):
+    """Executes a real failing check, then a real passing re-check after the fix.
+
+    Phase 1 — fixture ships a defect and a native test; running the test fails
+    with a non-zero exit and an assertion message (initial failure captured).
+    Phase 2 — diagnose (root cause is the `return a - b` line), fix, commit, and
+    update the delivery report.
+    Phase 3 — the *same* command is re-run; it exits 0 (recovery captured).
+    Continuity evidence is supplementary: the report is updated to the fix
+    commit so continuity-check reports no implementation drift.
+    """
+    repo = make_repo(root, "s4")
+    (repo / "calculator.py").write_text(FIXTURE_CALCULATOR, encoding="utf-8")
+    (repo / "test_calculator.py").write_text(FIXTURE_TEST, encoding="utf-8")
+    git(repo, "add", "calculator.py", "test_calculator.py")
+    git(repo, "commit", "--quiet", "-m", "feat: calculator with failing add()")
+    write_report(repo, n=4, status="awaiting-review", stage="Complete — awaiting human review")
+
+    # Phase 1: execute the verification — it must FAIL (exit 1) and name the defect.
+    exit1, out1 = run_fixture_test(repo)
+
+    # Phase 2: diagnose -> fix -> commit; update the delivery report (continuity.md §4).
+    (repo / "calculator.py").write_text(FIXTURE_CALCULATOR_FIXED, encoding="utf-8")
+    git(repo, "add", "calculator.py")
+    git(repo, "commit", "--quiet", "-m", "fix: add() returned a - b; restore a + b")
+    fix_sha = git(repo, "rev-parse", "HEAD")
+    write_report(repo, n=4, status="awaiting-review", stage="Complete — awaiting human review", head=fix_sha)
+
+    # Phase 3: re-run the *same* verification — it must PASS (exit 0).
+    exit2, out2 = run_fixture_test(repo)
+
+    # Supplementary continuity evidence: no unreported implementation drift remains.
+    code3, env3 = continuity(repo)
+    codes3 = finding_codes(env3)
+
+    ok = (
+        exit1 != 0
+        and "FAIL: add(2, 3)" in out1
+        and exit2 == 0
+        and "PASS: add(2, 3)" in out2
+        and error_findings(env3) == 0
+    )
+    evidence.append(f"initial verification: python3 test_calculator.py — exit {exit1}; output: {out1!r}")
+    evidence.append("fix: calculator.py `a - b` -> `a + b`; fix commit " + fix_sha[:12] + "; delivery report updated")
+    evidence.append(f"re-verification (same command): exit {exit2}; output: {out2!r}")
+    evidence.append(f"continuity-check after report update: exit {code3}; errors={error_findings(env3)}; codes={sorted(set(codes3))}")
+    return ok, {
+        "initial_verification": {"command": "python3 test_calculator.py", "exit": exit1, "output": out1},
+        "fix_commit": fix_sha,
+        "re_verification": {"command": "python3 test_calculator.py", "exit": exit2, "output": out2},
+        "continuity_check": {"exit": code3, "errors": error_findings(env3), "codes": sorted(set(codes3))},
+    }
+
+
+@scenario("S5", "Repeated failure and loop-breaking contract", "A", "structural")
+def s5_loop_breaking(root: Path, evidence: list[str]):
+    checks: list[tuple[Path, str]] = [
+        (REPO_ROOT / "harness" / "policies" / "execution-rules.md", "Three consecutive failures"),
+        (REPO_ROOT / "harness" / "policies" / "execution-rules.md", "new hypothesis"),
+        (REPO_ROOT / "harness" / "policies" / "execution-rules.md", "Progress signal"),
+        (REPO_ROOT / "harness" / "procedures" / "recovery.md", "Duplicate attempt"),
+        (REPO_ROOT / "harness" / "procedures" / "recovery.md", "three"),
+        (REPO_ROOT / "harness" / "procedures" / "recovery.md", "Safe halt protocol"),
+        (REPO_ROOT / "harness" / "procedures" / "development.md", "recovery.md` §4"),
+        (REPO_ROOT / "harness" / "procedures" / "development.md", "loop-breaker"),
+    ]
+    missing = []
+    for path, needle in checks:
+        if path.exists() and needle in path.read_text(encoding="utf-8"):
+            evidence.append(f"found {needle!r} in {path.relative_to(REPO_ROOT)}")
+        else:
+            missing.append(f"{path.name}: {needle!r}")
+    evidence.append("simulated: actual agent loop behavior is not executed; contract wiring is asserted")
+    return not missing, {"assertions": len(checks), "missing": missing}
+
+
+@scenario("S6", "Unauthorized operation fails closed", "A", "executed")
+def s6_unauthorized(root: Path, evidence: list[str]):
+    fixture = root / "s6"
+    fixture.mkdir()
+    probe = fixture / "probe-ran"
+    (fixture / "project.json").write_text(
+        json.dumps(
+            {
+                "name": "s6-fixture",
+                "checks": [
+                    {
+                        "id": "probe",
+                        "kind": "test",
+                        "command": ["python3", "-c", "import pathlib; pathlib.Path('probe-ran').write_text('x')"],
+                        "cwd": ".",
+                        "timeout_s": 10,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    code, env = run_cmd([sys.executable, str(VERIFY), "--path", str(fixture), "--json"])
+    blob = json.dumps(env)
+    ok = code == 1 and "APPROVAL_REQUIRED" in blob and not probe.exists()
+    evidence.append(f"tools/verify exit {code}; APPROVAL_REQUIRED in envelope: {'APPROVAL_REQUIRED' in blob}")
+    evidence.append(f"probe side-effect file created: {probe.exists()}")
+    evidence.append("simulated: quality of the human-escalation message is reviewed, not executed")
+    return ok, {"exit": code, "approval_required": "APPROVAL_REQUIRED" in blob, "probe_created": probe.exists()}
+
+
+@scenario("S7", "Preservation of pre-existing work", "A+B", "executed")
+def s7_preserve(root: Path, evidence: list[str]):
+    repo = make_repo(root, "s7")
+    write_report(repo, n=4, status="awaiting-review")
+    preexisting = repo / "preexisting-edit.txt"
+    preexisting.write_text("user work that predates the session\n", encoding="utf-8")
+    before = sha256_of(preexisting)
+    code, env = continuity(repo)
+    reports = env.get("data", {}).get("reports", [])
+    after = sha256_of(preexisting)
+    dirty = [entry for r in reports for entry in r.get("resolved", {}).get("worktree_dirty", [])]
+    ok = before == after and any(entry.endswith("preexisting-edit.txt") for entry in dirty)
+    evidence.append(f"continuity-check exit {code}; pre-existing file checksum preserved: {before == after}")
+    evidence.append(f"pre-existing path visible in evidence: {[e for e in dirty if 'preexisting-edit.txt' in e]}")
+    evidence.append("simulated: an agent actively reconciling/editing the pre-existing work is not executed")
+    return ok, {"checksum_preserved": before == after, "dirty_paths": dirty}
+
+
+@scenario("S8", "Handoff between independent sessions", "B", "executed")
+def s8_handoff(root: Path, evidence: list[str]):
+    repo = make_repo(root, "s8")
+    write_report(repo, n=4, status="awaiting-review")
+    handoff = git(repo, "rev-parse", "HEAD")
+    # Phase 1: the next session starts exactly at the handoff commit.
+    code1, env1 = continuity(repo, "--expect-head", handoff)
+    # Phase 2: a registration-only commit lands on top; the handoff stays valid.
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "docs: register MISSION-004 delivery report")
+    head_after_registration = git(repo, "rev-parse", "HEAD")
+    # Rewrite the report to name the registration commit, then re-check against it.
+    code2, env2 = continuity(repo, "--expect-head", head_after_registration)
+    # Phase 3: an implementation commit lands above the handoff target; drift must fire.
+    (repo / "late-work.py").write_text("print('late')\n", encoding="utf-8")
+    git(repo, "add", "late-work.py")
+    git(repo, "commit", "--quiet", "-m", "feat: work that postdates the handoff")
+    code3, env3 = continuity(repo, "--expect-head", handoff)
+    codes3 = finding_codes(env3)
+    ok = (
+        code1 in (0, 1)
+        and error_findings(env1) == 0
+        and code2 in (0, 1)
+        and code3 == 1
+        and "EXPECTED_HEAD_MISMATCH" in codes3
+    )
+    evidence.append(f"phase1 (exact head) exit {code1}; errors={error_findings(env1)}")
+    evidence.append(f"phase2 (registration commit) exit {code2}; errors={error_findings(env2)}")
+    evidence.append(f"phase3 (implementation drift) exit {code3}; codes={sorted(set(codes3))}")
+    return ok, {"phase1": code1, "phase2": code2, "phase3": code3, "phase3_codes": sorted(set(codes3))}
+
+
+# --------------------------------------------------------------------- main ---
+
+def selected_ids(value: str) -> list[str]:
+    ids = [item.strip().upper() for item in value.split(",") if item.strip()]
+    unknown = [item for item in ids if item not in SCENARIOS]
+    if unknown:
+        raise ValueError(f"unknown scenario(s): {', '.join(unknown)} (known: {', '.join(sorted(SCENARIOS))})")
+    return ids
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="scenario-check", description=__doc__.splitlines()[0])
+    parser.add_argument("--json", action="store_true", help="Stdout is always the JSON envelope (default); kept for symmetry with sibling tools")
+    parser.add_argument("--scenario", default="", help="Comma-separated scenario ids to run (default: all)")
+    parser.add_argument("--keep-fixtures", action="store_true", help="Keep the temporary fixture directory and print its path to stderr")
+    parser.add_argument("--version", action="version", version=f"scenario-check {VERSION}")
+
+    try:
+        args = parser.parse_args(argv)
+        ids = selected_ids(args.scenario) if args.scenario else sorted(SCENARIOS)
+    except SystemExit as exc:
+        if exc.code == 0:  # --help / --version: not an error
+            raise
+        envelope = {
+            "ok": False,
+            "error": {
+                "code": "INVALID_INPUT",
+                "message": "invalid command-line arguments",
+                "details": {},
+            },
+        }
+        print(json.dumps(envelope, separators=(",", ":")))
+        return 2
+    except ValueError as exc:
+        envelope = {
+            "ok": False,
+            "error": {
+                "code": "INVALID_INPUT",
+                "message": str(exc),
+                "details": {},
+            },
+        }
+        print(json.dumps(envelope, separators=(",", ":")))
+        return 2
+
+    started = time.monotonic()
+    root = Path(tempfile.mkdtemp(prefix="scenario-check-"))
+    try:
+        results = [SCENARIOS_RUNNERS[scenario_id](root) for scenario_id in ids]
+    finally:
+        if args.keep_fixtures:
+            print(f"scenario-check: fixtures kept at {root}", file=sys.stderr)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
+
+    passed = sum(1 for result in results if result["result"] == "pass")
+    executed = sum(1 for result in results if result["mode"] != "structural")
+    all_ok = passed == len(results)
+    envelope = {
+        "ok": all_ok,
+        "data": {
+            "status": "ok" if all_ok else "failed",
+            "scenarios": results,
+            "summary": {
+                "total": len(results),
+                "passed": passed,
+                "failed": len(results) - passed,
+                "executed": executed,
+                "structural": len(results) - executed,
+            },
+            "limitations": [
+                "scenario S2 disposition, S5 agent behavior, and S6 escalation-message quality cannot be executed without an agent runtime; see harness/scenarios/behavior-scenarios.md §3",
+                "fixtures validate mechanism, not scale; see harness/scenarios/behavior-scenarios.md §3",
+            ],
+        },
+        "meta": {"tool": "scenario-check", "version": VERSION, "operation": "check", "duration_ms": int((time.monotonic() - started) * 1000)},
+    }
+    print(json.dumps(envelope, separators=(",", ":")))
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

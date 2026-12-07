@@ -1,6 +1,6 @@
 ---
 id: "continuity"
-summary: "Preserve and recover operational mission state across sessions and agents using existing repository records and Git state without creating a second memory system."
+summary: "Preserve and recover operational mission state across sessions and agents using existing repository records and Git state plus tools/continuity-check, without creating a second memory system."
 when_to_use: "At session start when resuming or checking repository state, before pausing/blocking/escalating mid-mission, and at mission delivery so another agent or human can continue without prior chat memory."
 risk: "write-local"
 inputs:
@@ -11,7 +11,7 @@ outputs:
   - "On handoff or completion: an updated, concise continuity record (in harness/reports/ when authorized, or in the structured delivery report) covering all operational state needed to resume."
 checks:
   - "No parallel state directory or competing memory file (such as .state/, MEMORY.md, or session logs) was created."
-  - "Documented state was reconciled against live Git status, diff, and commit history before resuming edits."
+  - "Documented state was reconciled against live Git status, diff, and commit history before resuming edits — by running tools/continuity-check --repo . and reading its per-report `resolved` evidence, not by eye only."
   - "All twelve operational continuity elements (active mission through resume instructions) are accounted for concisely without turning records into execution diaries."
 ---
 
@@ -28,6 +28,7 @@ This Harness already defines persistent sources of truth ([ARCHITECTURE.md](../.
 | `harness/missions/MISSION-NNN-slug.md` ([mission.md](../templates/mission.md)) | Persisted mission intent, scope, constraints, permissions, and acceptance criteria |
 | `harness/reports/MISSION-NNN-slug-report.md` ([delivery-report.md](../templates/delivery-report.md)) | Persisted execution evidence, limitations, and the structured **Continuity State and Next Steps** handoff block |
 | Live Git workspace (`git status`, `git diff`, `git log`, branch/remotes) | Ground truth of committed and uncommitted file state |
+| `tools/continuity-check` + `harness/tools/continuity-check.yaml` | Read-only mechanical reconciliation of every discovered report against Git reality (exit 0 ok / 1 drift / 2 invalid input); the executable companion of this procedure |
 
 **Prohibition:** do **not** create `harness/state/`, `harness/continuity/`, `STATE.json`, `MEMORY.md`, scratchpad journals, or per-turn transcript logs. Two competing state systems drift apart and confuse future agents.
 
@@ -38,6 +39,7 @@ Any compatible agent starting cold can reconstruct operational state in five rea
 1. **Read governing context in priority order:** [AGENTS.md](../../AGENTS.md) → [ARCHITECTURE.md](../../ARCHITECTURE.md) → [DECISIONS.md](../../DECISIONS.md).
 2. **Locate active or latest mission records:** check `harness/missions/` and the most recent report(s) in `harness/reports/`, reading Section 9 (`Continuity State and Next Steps`) plus `Known Limitations` and `Problems Encountered`.
 3. **Reconcile records against live Git and environment reality:**
+   - Run `tools/continuity-check --repo .` (optionally `--expect-head <sha>` when a handoff named a target commit) **first**. It classifies every discovered report (legacy / structured / historical vs. latest), verifies declared branch, base and head commits, chronology, and working-tree consistency, and names newer commits, uncommitted changes, and incomplete work. Exit 1 with findings is the drift you must resolve before resuming; treat `error` findings as blocking, `warning` findings as informational (they annotate legacy records and registration commits).
    - When remote access is available, run `git fetch origin --prune` first so remote branch commits from prior sessions are visible before inspecting history.
    - Run `git status --short --branch`, `git log -n 5 --oneline --decorate`, and `git diff --stat`, plus [verify-environment.md](verify-environment.md) (`tools/env-check.sh --path . --json`).
    - If the workspace has uncommitted changes or local/remote commits newer than the latest report, **live Git/files are ground truth for what exists on disk**, while `DECISIONS.md` and the active mission govern intent and boundaries. Synchronize tracking refs non-destructively (never discarding local edits); if changes look interrupted mid-edit, follow [recovery.md](recovery.md) ("Recovery after interruptions").
@@ -74,6 +76,26 @@ Whether recording an `in-progress` / `blocked` checkpoint or a completed deliver
   - *When persisted records are in scope / authorized:* create or update `harness/missions/MISSION-NNN-slug.md` ([mission.md](../templates/mission.md)) and `harness/reports/MISSION-NNN-slug-report.md` ([delivery-report.md](../templates/delivery-report.md)); update `AGENTS.md` (`Current state and resume`) only when repository-wide capabilities or milestones change.
   - *When the mission is lightweight, chat-only, or restricts creating/committing report files:* do **not** create unauthorized files under `harness/missions/` or `harness/reports/` — include the complete structured handoff (`delivery-report.md`, including all 12 items above) directly in the final mission report so the user or next session has the full state.
 - **Never store secrets in continuity records (`RJ-1`):** reference credentials by variable name only and redact sensitive output.
+
+## 5. Handoff protocol (session N → session N+1)
+
+A correct handoff makes a session independently resumable by a different agent. The outgoing session delivers it; the incoming session verifies it.
+
+**Outgoing session (before pausing, blocking, or delivering):**
+
+1. Commit (if authorized) or explicitly record all verified work, then write/update the delivery report (or, for restricted missions, the structured handoff in the final message).
+2. Fill every Section 9 continuity element — especially **Pending work** (exact remaining steps) and **How to resume** (ordered steps, branch, expected `HEAD`, first command to run).
+3. Record ruled-out recovery hypotheses verbatim so the next agent does not repeat them.
+4. Confirm the continuity record is **committed or clearly marked uncommitted** in the record itself (`head_commit:`), so the next session can distinguish "work exists" from "work merely described".
+
+**Incoming session (cold start):**
+
+1. Read governing context (step 1 of §2), then locate the latest report.
+2. Run `tools/continuity-check --repo . --expect-head <sha-from-handoff>` when the handoff named a commit. Match = clean start; mismatch = the workspace drifted (see scenario 3 in [harness/scenarios/behavior-scenarios.md](../scenarios/behavior-scenarios.md)); resolve before trusting the record.
+3. Resume at the reported stage; if the check reports drift, follow the findings — they name the exact files, commits, and chronology problems.
+4. Re-run the verification suites before building on top of prior results.
+
+A handoff is **complete** when the next session can, without conversational memory, name the objective, verify the baseline, know what was tried and failed, and perform the exact next action — and **actionable** when each of those has objective evidence in the persisted record or Git.
 
 ## Known pitfalls
 

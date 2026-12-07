@@ -146,7 +146,7 @@ The repository is the persistent source of truth; no session memory is required 
 | Why the architecture is as it is | [ARCHITECTURE.md](ARCHITECTURE.md) + git history |
 | Missions issued and their outcomes | `harness/missions/` and `harness/reports/` |
 
-Reports must contain a continuity state (where work stopped, what is pending, what is unintegrated, how to resume) — an inherited requirement (MISSION_STANDARD.md, section 7; Core D-036). The operational handoff and resume protocol lives in [harness/procedures/continuity.md](harness/procedures/continuity.md) and uses the structured continuity section of [harness/templates/delivery-report.md](harness/templates/delivery-report.md) reconciled against live Git state, so no parallel state store or execution diary is ever created.
+Reports must contain a continuity state (where work stopped, what is pending, what is unintegrated, how to resume) — an inherited requirement (MISSION_STANDARD.md, section 7; Core D-036). The operational handoff and resume protocol lives in [harness/procedures/continuity.md](harness/procedures/continuity.md) and uses the structured continuity section of [harness/templates/delivery-report.md](harness/templates/delivery-report.md) reconciled against live Git state, so no parallel state store or execution diary is ever created. The reconciliation is now also **mechanical**: `tools/continuity-check` (contract [harness/tools/continuity-check.yaml](harness/tools/continuity-check.yaml)) cross-checks every discovered report against live Git state — newer commits (distinguishing registration commits from implementation drift), branch/reference divergence, uncommitted work, chronology, and pending-work accuracy — without storing any state of its own, and `harness/scenarios/behavior-scenarios.md` + `tools/scenario-check` define and execute the behavioral validation scenarios for autonomous execution and handoff.
 
 ## 8. Verification and quality assurance
 
@@ -154,7 +154,8 @@ Reports must contain a continuity state (where work stopped, what is pending, wh
 - **Mission-level verification:** every mission defines verifiable acceptance criteria with evidence (`command`, `file`, `reference`, `observation`, `decision` — inherited Mission Standard, sections 4–5). Work is complete when the criteria are met with evidence, not when editing stops.
 - **Rejection criteria** (standard list inherited: MISSION_STANDARD.md, section 4.1) plus domain-specific ones recorded in the entry point (declare success without evidence; unpinned inheritance; duplicated or contradicted Core content; documenting capabilities as implemented when they are not).
 - **Tool contract validation:** every `harness/tools/*.yaml` is validated against the pinned Core tool-contract schema (commands in section 9). A failure is a defect in the contract — never bypassed.
-- **Tool behavior tests:** `tools/env-check.test.sh` and `python3 tools/verify.test.py` validate the `env-check` and `verify` implementations against their contracts (envelope semantics, exit codes, negative and invalid-input scenarios). Both suites must exit 0; failures are defects to fix. The contracts' `examples` are executed by the suites — "examples are tests" (inherited; TOOL_CONTRACTS.md, section 10).
+- **Tool behavior tests:** `tools/env-check.test.sh`, `python3 tools/verify.test.py` and `python3 tools/continuity-check.test.py` validate the `env-check`, `verify` and `continuity-check` implementations against their contracts (envelope semantics, exit codes, negative and invalid-input scenarios). All suites must exit 0; failures are defects to fix. The contracts' `examples` are executed by the suites — "examples are tests" (inherited; TOOL_CONTRACTS.md, section 10).
+- **Behavioral validation:** `tools/scenario-check` executes the eight scenarios in `harness/scenarios/behavior-scenarios.md` against throwaway fixture repositories, with per-scenario acceptance/rejection criteria and an explicit `executed` / `partially executed` / `structural` mode. Simulated or structural scenarios are labelled as such — never reported as execution evidence.
 - **Consistency checks** for documentation changes: links to local files resolve; local documents do not duplicate or contradict the pinned Core standards (checked by review during missions; recorded in reports).
 
 ## 9. Validation commands
@@ -175,13 +176,17 @@ check-jsonschema --schemafile <path-or-URL-to-pinned-ref>/schemas/tool-contract.
 tools/env-check.test.sh
 python3 tools/verify.test.py
 tools/verify --path . --dry-run --json
+python3 tools/continuity-check.test.py
+tools/scenario-check
 ```
 
 `<path-or-URL-to-pinned-ref>` points to the Harness Core checkout/commit declared in `extends.ref` (`f734ee80dbc5b07210ff17324132cc060c67124f`), for example a local clone with that commit checked out, or `https://github.com/gabielrtxofc-coder/Harness-Core/blob/f734ee80dbc5b07210ff17324132cc060c67124f/schemas/harness.schema.json` rendered to a local file. MISSION-001 validated this manifest exactly this way (see the mission report for evidence).
 
 ## 10. Known limitations of the foundation
 
-- The specialization layer covers Phases 1–3 (`env-check`, `verify`, ten focused/orchestration procedures, `execution-rules.md`, and adapted mission/delivery templates; section 4), while `harness/instructions/` remains absent until demonstrated need arises.
+- The specialization layer covers Phases 1–4 (`env-check`, `verify`, `continuity-check`, `scenario-check`, ten focused/orchestration procedures, `execution-rules.md` §§11–12 autonomy decision model, and adapted mission/delivery templates; section 4), while `harness/instructions/` remains absent until demonstrated need arises.
+- Behavioral validation proves **mechanism, not cognition**: no agent runtime exists (by design), so S2 disposition, S5 loop behavior, and S6 escalation-message quality are verified structurally or simulated, never executed; the scenarios run against minimal fixtures, not real project scale.
+- `tools/continuity-check` observes only Git state and report text; it cannot detect drift recorded nowhere (an undocumented decision, a stale remote-tracking ref it must not fetch).
 - Plain CLI invocations of `tools/verify` without a trusted host approval channel fail closed with `APPROVAL_REQUIRED` (exit 1), and `tools/verify` provides no built-in OS sandboxing for subprocesses (isolation remains the host sandbox's responsibility; see `MISSION-003` report).
 - The inheritance reference has no Core tag yet; the pin is a commit hash with an explicit migration path (first Core tag → recorded decision; Core limitation L-4).
 - Structural conformance is proven; real-world effectiveness (achieving outcomes with less human intervention across diverse software projects) can only be demonstrated by using the harness on real missions (inherited; Core D-030, L-7).
@@ -195,7 +200,7 @@ tools/verify --path . --dry-run --json
 - The manifest of this harness validates against the pinned Core schema (evidence in the MISSION-001 report).
 - MISSION-002 (issued in chat on 2026-12-04) added the first operational capability; the `env-check` tool contract validates against the pinned tool-contract schema and its test suite passes (17 test groups, 50 assertions; evidence in the MISSION-002 report).
 
-**Decisions established by this mission:** D-001 to D-005 in [DECISIONS.md](DECISIONS.md). **By MISSION-002:** D-006. **By MISSION-003:** D-007.
+**Decisions established by this mission:** D-001 to D-005 in [DECISIONS.md](DECISIONS.md). **By MISSION-002:** D-006. **By MISSION-003:** D-007. **By MISSION-004:** D-008 to D-010.
 
 **Assumptions (not yet verified by use):**
 - The owner (`gabielrtxofc-coder`) maintains this harness and will issue subsequent missions.
@@ -206,3 +211,4 @@ tools/verify --path . --dry-run --json
 - **Q-2 — Canonical consumption model.** Extend-by-reference from a project harness, or instantiation of this template inside a project repository? Settle with the first real project and record the decision.
 - **Q-3 — License.** This repository has no license file (the Core is MIT, Core D-021). Owner decision.
 - **Q-4 — Next capability.** ~~Which specialized engineering capability should MISSION-002 implement?~~ **Resolved (2026-12-04 / 2026-12-05):** MISSION-002 delivered environment procedures and `env-check`; MISSION-003 delivered `verify` and the Phase 2 procedures (`testing`, `debugging`, `code-review`, `investigation`); Phase 3 delivered the complete full-cycle system ([development](harness/procedures/development.md), [project-discovery](harness/procedures/project-discovery.md), [recovery](harness/procedures/recovery.md), [continuity](harness/procedures/continuity.md), [execution-rules](harness/policies/execution-rules.md), [mission](harness/templates/mission.md), [delivery-report](harness/templates/delivery-report.md)). Practical validation on real project missions is the next milestone.
+- **Q-5 — Phase 4 scope.** ~~Can continuity and autonomy be validated without an agent runtime?~~ **Resolved (2026-12-07, MISSION-004):** yes for mechanism (`continuity-check`, fixture-based scenario-check); no for cognition — S2 disposition, S5 agent behavior and S6 escalation quality remain simulated/structural and are labelled as such in the scenario definitions.
