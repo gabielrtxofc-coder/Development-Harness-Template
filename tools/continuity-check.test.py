@@ -287,8 +287,8 @@ def test_clean_state(repo: Path) -> None:
     check(
         envelope is not None
         and envelope["data"]["reports"][0]["outcome_state"] == "complete"
-        and envelope["data"]["reports"][0]["historical"] is False,
-        "T01 awaiting-review record is not treated as historical",
+        and envelope["data"]["reports"][0]["historical"] is True,
+        "T01 closed record is classified as historical even when it is the latest report",
     )
     check(
         "WORKTREE_DIRTY" not in codes(envelope) and "PENDING_WORK_MISREPORTED" not in codes(envelope),
@@ -305,7 +305,16 @@ def test_head_drift(repo: Path) -> None:
     write_report(repo)
     head_before = git(repo, "rev-parse", "HEAD~1")
     commit(repo, "later.txt", "later work\n", "later commit after the report")
-    write_report(repo, head=head_before, pending="None", blockers="None", commit_report=False)
+    write_report(
+        repo,
+        head=head_before,
+        pending="None",
+        blockers="None",
+        commit_report=False,
+        status="in-progress",
+        stage="In-progress at §4.6 — verification failed, recovery pending",
+        outcome="In progress",
+    )
     code, _, _, envelope = run_tool(["--repo", str(repo)])
     check(code == 1, "T02 post-report commits exit 1", f"exit {code}")
     check(
@@ -329,7 +338,7 @@ def test_head_drift(repo: Path) -> None:
 @scenario("uncommitted")
 def test_interrupted_session(repo: Path) -> None:
     write_report(repo, head="uncommitted", status="in-progress", stage="In-progress at §4.4 implementation",
-                 pending="Finish the parser and its tests", commit_report=False)
+                 outcome="In progress", pending="Finish the parser and its tests", commit_report=False)
     (repo / "half-edit.txt").write_text("partial work\n", encoding="utf-8")
     code, _, _, envelope = run_tool(["--repo", str(repo)])
     check(code == 0, "T03 declared uncommitted work with a dirty tree exits 0", f"exit {code}")
@@ -357,7 +366,12 @@ def test_interrupted_session(repo: Path) -> None:
 @scenario("unreported")
 def test_unreported_changes(repo: Path) -> None:
     older = write_report(repo, name="MISSION-003-older-report.md", n=3, head=git(repo, "rev-parse", "HEAD"))
-    write_report(repo)
+    write_report(
+        repo,
+        status="in-progress",
+        stage="In-progress at §4.4 implementation",
+        outcome="In progress",
+    )
     os.utime(older, (0, 0))
     (repo / "scratch.txt").write_text("stray session artifact\n", encoding="utf-8")
     code, _, _, envelope = run_tool(["--repo", str(repo)])
@@ -374,7 +388,8 @@ def test_unreported_changes(repo: Path) -> None:
 
 @scenario("branch")
 def test_branch_divergence(repo: Path) -> None:
-    write_report(repo, branch="arena/other-session", status="in-progress")
+    write_report(repo, branch="arena/other-session", status="in-progress", outcome="In progress",
+                 stage="In-progress at §4.4 implementation")
     code, _, _, envelope = run_tool(["--repo", str(repo)])
     check(code == 1, "T05 declared branch that does not exist exits 1", f"exit {code}")
     check("BRANCH_MISSING" in codes(envelope), "T05 BRANCH_MISSING reported")
@@ -481,6 +496,64 @@ def test_handoff(repo: Path) -> None:
     check("EXPECTED_HEAD_MISMATCH" in codes(envelope), "T09 workspace not at the handoff commit reported")
 
 
+@scenario("accepted")
+def test_accepted_delivery_branch_merged(repo: Path) -> None:
+    """Regression: a mission whose delivery branch was merged must not block main.
+
+    Setup (mirrors post-merge closure): create a delivery branch, register an
+    `accepted` report at the branch tip, merge the branch back into `main` with
+    --no-ff, then make a documentation-only commit after the merge. Run from
+    `main`: the closed record must be historical, its Git-anchor findings must
+    remain visible as warnings, and the workspace must not be attributed to it.
+    """
+    git(repo, "checkout", "--quiet", "-b", "delivery/mission-004")
+    commit(repo, "implementation.txt", "delivered work\n", "feat: deliver the mission")
+    head = git(repo, "rev-parse", "HEAD")
+    write_report(repo, head=head, status="accepted", outcome="Accepted",
+                 stage="Complete — accepted and integrated", commit_report=True)
+    git(repo, "checkout", "--quiet", "main")
+    git(repo, "merge", "--no-ff", "--quiet", "-m", "merge delivery branch", "delivery/mission-004")
+    commit(repo, "docs/closure.md", "closure notes\n", "docs: post-merge closure note")
+    code, _, _, envelope = run_tool(["--repo", str(repo)])
+    report = envelope["data"]["reports"][0] if envelope else {}
+    check(code == 0, "T13 post-merge closure on main exits 0", f"exit {code}")
+    check(
+        envelope is not None
+        and envelope["ok"] is True
+        and envelope["data"]["summary"]["error_findings"] == 0,
+        "T13 no error findings remain after integration",
+    )
+    check(
+        report.get("historical") is True,
+        "T13 accepted record is classified as historical",
+    )
+    reported = set(codes(envelope)) if envelope else set()
+    check(
+        "BRANCH_DIVERGED" in reported and "HEAD_DRIFT" in reported,
+        "T13 divergences remain visible as warnings",
+        str(sorted(reported)),
+    )
+    severities_by_code: dict[str, set[str]] = {}
+    for f in report.get("findings", []):
+        severities_by_code.setdefault(f["code"], set()).add(f["severity"])
+    check(
+        severities_by_code.get("BRANCH_DIVERGED") == {"warning"}
+        and severities_by_code.get("HEAD_DRIFT") == {"warning"},
+        "T13 BRANCH_DIVERGED and HEAD_DRIFT are warnings, not errors",
+        str(severities_by_code),
+    )
+    resolved = report.get("resolved", {})
+    check(
+        str(resolved.get("worktree_anchor", "")).startswith("skipped (historical record"),
+        "T13 workspace is not attributed to the accepted mission",
+        str(resolved.get("worktree_anchor")),
+    )
+    check(
+        "worktree_dirty" not in resolved,
+        "T13 no workspace evidence is recorded for the closed record",
+    )
+
+
 def test_input_validation() -> None:
     root = Path(tempfile.mkdtemp(prefix="continuity-check-input-"))
     try:
@@ -556,6 +629,7 @@ def main() -> int:
         test_legacy_record,
         test_competing_state,
         test_handoff,
+        test_accepted_delivery_branch_merged,
         test_input_validation,
         test_determinism,
         test_contract_examples,
