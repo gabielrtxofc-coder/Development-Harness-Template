@@ -1,0 +1,193 @@
+# Tool contract: continuity-check (tool-contract/0.1).
+# Code: tools/continuity-check (Python 3 stdlib). Tests: tools/continuity-check.test.py.
+# Reference: TOOL_CONTRACTS.md at the pinned Core ref (see harness/harness.yaml).
+# Schema validation: see ARCHITECTURE.md, section 9.
+
+contract: tool-contract/0.1
+id: continuity-check
+name: Continuity Reconciler
+version: 0.1.0
+kind: tool
+provided_by: functional:development-harness-template
+summary: Reconciles persisted mission reports (front matter + Continuity State block) against live Git state and reports objective drift, without storing any state of its own.
+description: >
+  Continuity reconciliation tool for cold-start resumption and pre-delivery
+  consistency checks. The repository is the persistent source of truth for
+  continuity (ARCHITECTURE.md §7; continuity.md), and this tool only reads what
+  already exists: the mission-standard front matter of each
+  harness/reports/MISSION-*-report.md (`mission`, `status`, `date`, `branch`,
+  `base_commit`, `head_commit`) and the structured `## Continuity State` block of
+  the report template. It compares that record with the real Git workspace and
+  classifies every difference as a finding with a stable code, so an agent does
+  not have to trust prose: newer commits after the reported head, a divergent or
+  missing branch, an unpublished branch, a declared commit that does not exist,
+  uncommitted work the report does not mention (interrupted session), a report
+  that claims uncommitted work for a clean tree, a completed-looking record with
+  no pending work while the workspace still shows work, a blocked/escalated
+  record with no `H-NN` failed hypotheses, duplicated unresolved attempts, and a
+  handoff whose expected commit is not checked out. Commits that only write\n  mission records (the delivery-report registration pattern, Core MISSION-006)\n  are classified separately (HEAD_DRIFT_REGISTRATION / EXPECTED_HEAD_ADVANCED_REGISTRATION,\n  warnings) instead of as unreported implementation drift. It never creates a state
+  store, memory file, journal or session transcript (continuity.md §1
+  prohibition); `--check-duplicates` actively detects such competing stores.
+  Historical records (closed outcome — `complete`/`accepted` — that is not the\n  latest report) are never rewritten by convention, so their findings are reported\n  as warnings and never block a session; the workspace-cleanliness, competing-store\n  and pending-work checks apply only to the latest report, which represents the\n  session running now.
+operations:
+  - name: check
+    summary: Reconcile selected mission reports against the live Git work tree and return findings.
+    risk: read
+    idempotent: true
+    input:
+      type: object
+      properties:
+        repo:
+          type: string
+          description: "Repository/worktree root (CLI --repo, default current directory). Must contain .git."
+        report:
+          type: array
+          items:
+            type: string
+          description: "Reports to reconcile (CLI --report, repeatable). Default: every harness/reports/MISSION-*-report.md."
+        expect_head:
+          type: string
+          description: "Commit SHA a handoff claims should be checked out (CLI --expect-head). Mismatch with HEAD is a finding."
+        check_duplicates:
+          type: boolean
+          description: "Also detect competing state stores (STATE.json, MEMORY.md, harness/state/, ...) and a workspace .env file (CLI --check-duplicates)."
+        max_hypotheses:
+          type: integer
+          description: "Maximum allowed occurrences of the word \"unresolved\" in one continuity block (CLI --max-hypotheses, default 1)."
+        no_fetch:
+          type: boolean
+          description: "Accepted for symmetry with continuity.md; this tool never fetches (network is outside the contract)."
+      additionalProperties: false
+    output:
+      type: object
+      description: Overall reconciliation status plus per-report findings. Also returned on drift (with ok false).
+      properties:
+        status:
+          type: string
+          enum: [ok, ok-with-warnings, drift]
+        repo:
+          type: string
+        head:
+          type: [string, "null"]
+        branch:
+          type: string
+        summary:
+          type: object
+          properties:
+            reports_checked: { type: integer }
+            error_findings: { type: integer }
+            warning_findings: { type: integer }
+            codes:
+              type: array
+              items: { type: string }
+        reports:
+          type: array
+          items:
+            type: object
+            properties:
+              report: { type: string }
+              mission: { type: [string, "null"] }
+              status: { type: [string, "null"] }
+              outcome_state:
+                type: [string, "null"]
+                enum: [complete, accepted, blocked, escalated, in-progress, awaiting-review, null]
+              historical: { type: boolean }
+              branch: { type: [string, "null"] }
+              base_commit: { type: [string, "null"] }
+              head_commit: { type: [string, "null"] }
+              resolved: { type: object }
+              findings:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    check: { type: string }
+                    code: { type: string }
+                    severity:
+                      type: string
+                      enum: [error, warning]
+                    detail: { type: string }
+        checks_performed:
+          type: array
+          items: { type: string }
+        limitations:
+          type: array
+          items: { type: string }
+    side_effects:
+      - "None: read-only Git queries (rev-parse, merge-base, rev-list, log, status, diff) and file reads."
+    evidence: [command, file]
+interfaces:
+  cli:
+    command: tools/continuity-check
+    invocation: "tools/continuity-check [--repo DIR] [--report FILE]... [--expect-head SHA] [--check-duplicates] [--max-hypotheses N] [--no-fetch] [--json] [--help] [--version]"
+    output: json
+requirements:
+  runtime: [{ name: python3, version: ">=3.10 (stdlib only)" }]
+  os: [linux, macos]
+  host_capabilities: [host.shell, host.vcs]
+  network: none
+  network_hosts: []
+  credentials: []
+permissions:
+  filesystem:
+    read:
+      - "${repo}/harness/reports/** (report front matter and Continuity State blocks)"
+      - "${repo}/harness/missions/** (mission front matter `base_commit` default)"
+      - "${repo}/.git/** (read-only Git queries through the git CLI)"
+    write: []
+  process:
+    spawns: true
+    commands:
+      - "git -C <repo> rev-parse|merge-base|rev-list|log|status|diff (fixed argv lists, shell=False, GIT_OPTIONAL_LOCKS=0, no network, no hooks)"
+  network: { egress: none }
+  external_effects: []
+  max_risk: read
+compatibility:
+  hosts: [any-with-python3-and-git]
+  os: [linux, macos]
+  tested_on:
+    - "linux (Debian bookworm; python 3.11.2, git 2.39.5): tools/continuity-check.test.py — 50/50 assertions passed on 2026-12-07 (MISSION-004)"
+  known_issues:
+    - "Cannot validate report predictions that no artifact records (e.g. an intended design not written down); it reconciles anchors, structure and workspace state only."
+    - "`HEAD_DRIFT_REGISTRATION` and `EXPECTED_HEAD_ADVANCED_REGISTRATION` are warnings, not silence: they mean only mission-record commits postdate the report. A report that should cover an implementation commit still needs updating."
+    - "Remote divergence uses local remote-tracking refs; the tool never fetches, so a stale `origin/*` ref limits what it can observe."
+limits:
+  timeout_default_s: 30
+  scope: "Read-only. One Git invocation per check with a 30 s timeout; reports are parsed as text (no Markdown library). Historical (accepted/complete) records yield warnings only; workspace cleanliness is checked for the latest report only."
+errors:
+  - code: continuity-check/REPORT_FRONT_MATTER_MISSING
+    maps_to: PRECONDITION_FAILED
+    description: A report carries no operationally machine-checkable state (finding, severity warning for historical records).
+  - code: continuity-check/HEAD_DRIFT
+    maps_to: PRECONDITION_FAILED
+    description: HEAD advanced beyond the reported head_commit; newer commits are not covered by the record.
+  - code: continuity-check/BRANCH_MISSING
+    maps_to: CONFLICT
+    description: The declared branch does not exist and HEAD is on another branch.
+  - code: continuity-check/WORKTREE_DIRTY
+    maps_to: CONFLICT
+    description: Uncommitted work exists but the report does not declare it (likely an interrupted session).
+  - code: continuity-check/RECOVERY_HYPOTHESES_MISSING
+    maps_to: PRECONDITION_FAILED
+    description: A blocked/escalated record has no H-NN failed hypotheses, so the next session would repeat them.
+  - code: continuity-check/HEAD_DRIFT_REGISTRATION
+    maps_to: PRECONDITION_FAILED
+    description: "Warning: every commit newer than the reported head only touches harness/reports/ or harness/missions/ (registration commits); no unreported implementation is implied."
+  - code: continuity-check/BASE_COMMIT_UNRESOLVED
+    maps_to: PRECONDITION_FAILED
+    description: "Warning: declared base_commit does not resolve in this checkout (different checkout or shallow clone); workspace attribution falls back to the running session with the finding visible."
+license:
+  spdx: MIT
+  origin: "https://github.com/gabielrtxofc-coder/Development-Harness-Template"
+owner: gabielrtxofc-coder
+docs: "tools/continuity-check --help; harness/procedures/continuity.md"
+examples:
+  - name: clean-repo
+    command: "tools/continuity-check --repo . --json"
+    expects: "exit 0; envelope ok:true; data.status ok or ok-with-warnings; every report has findings[] with severities"
+  - name: not-a-repo
+    command: "tools/continuity-check --repo <dir-without-.git>"
+    expects: "exit 2; envelope ok:false; error.code INVALID_INPUT"
+  - name: handoff-mismatch
+    command: "tools/continuity-check --repo . --expect-head 0000000000000000000000000000000000000000"
+    expects: "exit 1; envelope ok:false; error.code PRECONDITION_FAILED; findings include EXPECTED_HEAD_MISSING"

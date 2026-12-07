@@ -1,0 +1,1167 @@
+#!/usr/bin/env python3
+"""continuity-check — reconcile a persisted mission report against live Git.
+
+Tool of the Development Harness Template. Contract (authoritative):
+  harness/tools/continuity-check.yaml  (tool-contract/0.1)
+Procedures that consume it:
+  harness/procedures/continuity.md (cold-start reconciliation)
+  harness/procedures/development.md §4.10 (pre-delivery consistency)
+
+The repository is the persistent source of truth for continuity
+(ARCHITECTURE.md §7). This tool does NOT store state: it reads the records that
+already exist (mission report front matter + `Continuity State` block) and
+compares them with the actual Git workspace, so a cold-start agent can see
+drift objectively instead of trusting prose.
+
+Read-only: never writes files, never mutates the repository, never accesses the
+network, never asks for input. Git is invoked through fixed argv lists with
+`shell=False` and a minimal environment (`GIT_OPTIONAL_LOCKS=0` keeps read-only
+Git commands from taking locks).
+
+Usage:
+  python3 tools/continuity-check [--repo DIR] [--report FILE]...
+                                [--expect-head SHA] [--check-duplicates]
+                                [--max-hypotheses N] [--no-fetch]
+                                [--json] [--help] [--version]
+
+Exit codes (TOOL_CONTRACTS.md §4.1):
+  0  reconciliation completed and no drift was found (ok: true)
+  1  reconciliation completed and drift was found (ok: false, data.status "drift")
+  2  usage / invalid input (ok: false, error.code INVALID_INPUT)
+
+License: MIT — Copyright (c) 2026 Development Harness Template contributors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Iterable
+
+VERSION = "0.1.0"
+TOOL_ID = "continuity-check"
+OPERATION = "check"
+CONTRACT_STANDARD = "mission-standard/0.2"
+
+REPORT_NAME_RE = re.compile(r"^MISSION-[A-Za-z0-9][A-Za-z0-9-]*-report\.md$")
+HYPOTHESIS_RE = re.compile(r"\bH-\d+\b")
+SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+PLACEHOLDER_RE = re.compile(r"^<.*>$|^$")
+GIT_TIMEOUT_S = 30
+
+
+# ------------------------------------------------------------------ envelope ---
+
+
+def meta(duration_ms: int) -> dict[str, Any]:
+    return {
+        "tool": TOOL_ID,
+        "version": VERSION,
+        "operation": OPERATION,
+        "duration_ms": duration_ms,
+    }
+
+
+def emit_ok(data: dict[str, Any], warnings: list[str], started: float) -> int:
+    duration = int((time.monotonic() - started) * 1000)
+    evidence = [
+        {
+            "type": "command",
+            "summary": data["summary_line"],
+            "ref": data["invocation"],
+        }
+    ]
+    if data.get("reports"):
+        evidence.append(
+            {
+                "type": "file",
+                "summary": f"{len(data['reports'])} mission report(s) reconciled: "
+                + ", ".join(r["report"] for r in data["reports"]),
+                "ref": data["reports"][0]["report"],
+            }
+        )
+    envelope = {
+        "ok": True,
+        "data": data,
+        "error": None,
+        "evidence": evidence,
+        "warnings": warnings,
+        "meta": meta(duration),
+    }
+    print(json.dumps(envelope, ensure_ascii=False))
+    return 0
+
+
+def emit_drift(data: dict[str, Any], warnings: list[str], started: float) -> int:
+    duration = int((time.monotonic() - started) * 1000)
+    codes = sorted({f["code"] for r in data.get("reports", []) for f in r["findings"]})
+    findings_total = sum(len(r["findings"]) for r in data.get("reports", []))
+    envelope = {
+        "ok": False,
+        "data": data,
+        "error": {
+            "code": "PRECONDITION_FAILED",
+            "message": (
+                f"Reported continuity state does not match the repository: "
+                f"{findings_total} drift finding(s) ({', '.join(codes)})."
+            ),
+            "retryable": False,
+            "details": {
+                "findings": findings_total,
+                "codes": codes,
+                "reports": [r["report"] for r in data.get("reports", [])],
+            },
+            "hint": (
+                "Treat live Git and the workspace as ground truth, resolve or record "
+                "each finding, then update the active report's front matter and "
+                "Continuity State block before resuming edits "
+                "(harness/procedures/continuity.md)."
+            ),
+        },
+        "evidence": [
+            {
+                "type": "command",
+                "summary": data["summary_line"],
+                "ref": data["invocation"],
+            }
+        ],
+        "warnings": warnings,
+        "meta": meta(duration),
+    }
+    print(json.dumps(envelope, ensure_ascii=False))
+    return 1
+
+
+def emit_input_error(message: str, hint: str, details: Any, started: float) -> int:
+    duration = int((time.monotonic() - started) * 1000)
+    envelope = {
+        "ok": False,
+        "data": None,
+        "error": {
+            "code": "INVALID_INPUT",
+            "message": message,
+            "retryable": False,
+            "details": details,
+            "hint": hint,
+        },
+        "evidence": [],
+        "warnings": [],
+        "meta": meta(duration),
+    }
+    print(json.dumps(envelope, ensure_ascii=False))
+    print(f"continuity-check: usage error: {message}", file=sys.stderr)
+    print("continuity-check: run with --help for usage.", file=sys.stderr)
+    return 2
+
+
+# ----------------------------------------------------------------------- git ---
+
+
+class Git:
+    """Fixed-argv, read-only Git access for one repository."""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self.available = True
+        self.errors: list[str] = []
+
+    def run(self, *args: str) -> tuple[int, str]:
+        if not self.available:
+            return 127, ""
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LC_ALL": "C",
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_TERMINAL_PROMPT": "0",
+        }
+        if "HOME" in os.environ:
+            env["HOME"] = os.environ["HOME"]
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self.repo), *args],
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT_S,
+                env=env,
+                shell=False,
+            )
+        except FileNotFoundError:
+            self.available = False
+            self.errors.append("git executable not found in PATH")
+            return 127, ""
+        except subprocess.TimeoutExpired:
+            self.errors.append(f"git {' '.join(args)} timed out after {GIT_TIMEOUT_S}s")
+            return 124, ""
+        return proc.returncode, proc.stdout
+
+    def rev_parse(self, ref: str) -> str | None:
+        code, out = self.run("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        if code != 0:
+            return None
+        value = out.strip()
+        return value or None
+
+    def is_ancestor(self, older: str, newer: str) -> bool | None:
+        code, _ = self.run("merge-base", "--is-ancestor", older, newer)
+        if code == 0:
+            return True
+        if code == 1:
+            return False
+        return None
+
+    def commits_since(self, base: str) -> list[str]:
+        code, out = self.run("rev-list", "--oneline", f"{base}..HEAD")
+        if code != 0:
+            return []
+        return [line.strip() for line in out.splitlines() if line.strip()]
+
+    def commit_date(self, ref: str) -> str | None:
+        """Author date (YYYY-MM-DD) of `ref`, for chronology comparison."""
+        code, out = self.run("log", "-1", "--format=%cd", "--date=short", ref)
+        if code != 0 or not out.strip():
+            return None
+        return out.strip()
+
+
+# ------------------------------------------------------------ report parsing ---
+
+
+def parse_front_matter(text: str) -> tuple[dict[str, str], int]:
+    """Return simple top-level `key: value` pairs and the body's first line."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, 0
+    fields: dict[str, str] = {}
+    for index in range(1, len(lines)):
+        line = lines[index]
+        if line.strip() == "---":
+            return fields, index + 1
+        match = re.match(r"^([A-Za-z0-9_-]+):\s*(.*)$", line)
+        if match:
+            value = match.group(2).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            fields[match.group(1)] = value
+    return {}, 0
+
+
+CLOSED_STATES = {"complete", "accepted"}
+
+
+def section_body(text: str, heading: str) -> str | None:
+    """Body of the first level-2 section whose title starts with `heading`."""
+    lines = text.splitlines()
+    start: int | None = None
+    collected: list[str] = []
+    for line in lines:
+        if line.startswith("## "):
+            title = re.sub(r"^\d+[.)]\s*", "", line[3:].strip())
+            if start is None and title.lower().startswith(heading.lower()):
+                start = 1
+                continue
+            if start is not None:
+                return "\n".join(collected)
+        elif start is not None:
+            collected.append(line)
+    if start is None:
+        return None
+    return "\n".join(collected)
+
+
+def block_items(block: str) -> dict[str, str]:
+    """Parse `- **Label:** value` bullets into a label→value mapping."""
+    items: dict[str, str] = {}
+    pattern = re.compile(r"^[-*]\s+\*\*([^*]+?):?\*\*\s*(.*)$")
+    for line in block.splitlines():
+        match = pattern.match(line.strip())
+        if match:
+            label = match.group(1).strip().rstrip(":").lower()
+            # Continuation of a multi-line bullet stays on the first line only:
+            # the block is operational state, not prose.
+            items.setdefault(label, match.group(2).strip())
+    return items
+
+
+def first_field(items: dict[str, str], *needles: str) -> str | None:
+    for needle in needles:
+        for label, value in items.items():
+            if label.startswith(needle):
+                return value
+    return None
+
+
+def status_verdict(value: str | None) -> str | None:
+    """Map free operational text to the closed outcome vocabulary."""
+    if not value:
+        return None
+    lowered = value.lower()
+    for word in ("blocked", "escalated", "in-progress", "awaiting-review", "accepted", "complete", "completed"):
+        if word in lowered:
+            return "complete" if word == "completed" else word
+    return None
+
+
+def missing(check: str, code: str, detail: str, *, severity: str = "error") -> dict[str, Any]:
+    return {
+        "check": check,
+        "code": code,
+        "severity": severity,
+        "detail": detail,
+    }
+
+
+# ---------------------------------------------------------------- reconciler ---
+
+
+def commits_touch_only_records(git: "Git", older: str, newer: str) -> bool:
+    """True when every commit in older..newer touches only mission/report records.
+
+    The repository records a delivery commit and then a *registration* commit that
+    writes the delivery report (Core MISSION-006 two-commit pattern). Such a commit
+    legitimately advances HEAD past the head_commit recorded inside the report, so
+    it must not be reported as unreported implementation work.
+    """
+    code, out = git.run("rev-list", f"{older}..{newer}")
+    if code != 0 or not out.strip():
+        return False
+    shas = [line.strip() for line in out.splitlines() if line.strip()]
+    for sha in shas:
+        code, files = git.run("show", "--name-only", "--format=", sha)
+        if code != 0:
+            return False
+        for path in files.splitlines():
+            path = path.strip()
+            if not path:
+                continue
+            if not (path.startswith("harness/reports/") or path.startswith("harness/missions/")):
+                return False
+    return True
+
+
+def write_set(paths: Iterable[str]) -> set[str]:
+    normalized = set()
+    for path in paths:
+        if not path:
+            continue
+        normalized.add(path.strip().strip("`").strip())
+    return normalized
+
+
+def reconcile_report(
+    report: Path,
+    repo: Path,
+    git: Git,
+    *,
+    head: str | None,
+    expect_head: str | None,
+    max_hypotheses: int,
+    default_base_commit: str | None,
+    report_date: str | None,
+    is_latest: bool = True,
+) -> dict[str, Any]:
+    relative = str(report)
+    try:
+        relative = report.relative_to(repo).as_posix()
+    except ValueError:
+        pass
+
+    result: dict[str, Any] = {
+        "report": relative,
+        "mission": None,
+        "status": None,
+        "outcome_state": None,
+        "branch": None,
+        "base_commit": None,
+        "head_commit": None,
+        "resolved": {},
+        "findings": [],
+    }
+    findings = result["findings"]
+
+    try:
+        text = report.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        findings.append(
+            missing("report-readable", "REPORT_UNREADABLE", f"{relative}: {exc.__class__.__name__}")
+        )
+        return result
+
+    fields, body_start = parse_front_matter(text)
+    body = "\n".join(text.splitlines()[body_start:])
+    result["mission"] = fields.get("mission")
+    result["status"] = fields.get("status")
+    result["branch"] = fields.get("branch")
+    result["base_commit"] = fields.get("base_commit")
+    result["head_commit"] = fields.get("head_commit")
+
+    if not fields:
+        findings.append(
+            missing(
+                "report-front-matter",
+                "REPORT_FRONT_MATTER_MISSING",
+                f"{relative}: no YAML front matter; mission-standard field reconciliation is impossible",
+                severity="warning",
+            )
+        )
+    elif not fields.get("mission"):
+        findings.append(
+            missing(
+                "report-front-matter",
+                "REPORT_FIELD_MISSING",
+                f"{relative}: front matter lacks `mission`",
+                severity="warning",
+            )
+        )
+
+    continuity_block = section_body(body, "Continuity State")
+    if continuity_block is None:
+        findings.append(
+            missing(
+                "continuity-section",
+                "CONTINUITY_SECTION_MISSING",
+                f"{relative}: no `## Continuity State` section (inherited requirement, MISSION_STANDARD.md §7)",
+                severity="warning",
+            )
+        )
+        items: dict[str, str] = {}
+    else:
+        items = block_items(continuity_block)
+
+    # `legacy_record` flags reports that predate the structured continuity
+    # contract (no front matter or no Continuity State block). Their issues are
+    # still reported, but as warnings: they are historical records, and the
+    # repository convention forbids rewriting accepted reports.
+    legacy_record = not fields or continuity_block is None
+
+    stage_value = first_field(items, "current stage")
+    result["outcome_state"] = status_verdict(stage_value)
+    if (
+        continuity_block is not None
+        and result["outcome_state"] is None
+        and re.search(r"\b(complete|completion)\b", continuity_block, re.IGNORECASE)
+    ):
+        result["outcome_state"] = "complete"
+    # Front-matter status is part of the record: `accepted` / `completed…` is a
+    # closed outcome even when the block used local wording.
+    if result["outcome_state"] is None:
+        result["outcome_state"] = status_verdict(result["status"])
+    if continuity_block is not None and result["outcome_state"] is None:
+        findings.append(
+            missing(
+                "continuity-outcome",
+                "CONTINUITY_OUTCOME_MISSING",
+                f"{relative}: `Current stage` does not declare Complete/Blocked/Escalated",
+                severity="warning",
+            )
+        )
+
+    # A record is historical when its outcome is already closed (accepted /
+    # complete). Historical records are evidence of the past: rewriting them is
+    # forbidden (continuity.md §4), so their Git anchors are reported as
+    # warnings and they never block a session.
+    # A closed record that is not the session's latest report is history: later
+    # work legitimately advanced the branch after it. The latest report is always
+    # reconciled strictly, even when its outcome is already Complete, because it
+    # describes the session running now.
+    is_historical = result["outcome_state"] in CLOSED_STATES and not is_latest
+    result["historical"] = is_historical
+    finding_severity = "warning" if (legacy_record or is_historical) else "error"
+
+    stage_text = stage_value or ""
+    blocked_like = bool(re.search(r"\b(blocked|escalated|awaiting[ -]review)\b", stage_text, re.IGNORECASE))
+    unresolved = len(re.findall(r"\bunresolved\b", continuity_block or "", re.IGNORECASE))
+    problem_area = (continuity_block or "") + "\n" + (section_body(body, "Problems Encountered") or "")
+    hypotheses = sorted(set(HYPOTHESIS_RE.findall(problem_area)))
+    result["hypotheses"] = hypotheses
+
+    # ---- Git anchors -------------------------------------------------------
+    live_head = head
+    result["resolved"]["head"] = live_head
+
+    declared_branch = (result["branch"] or "").strip()
+    branch_name = None
+    if not declared_branch:
+        findings.append(
+            missing(
+                "report-field-branch",
+                "REPORT_FIELD_MISSING",
+                f"{relative}: front matter lacks `branch`",
+                severity=finding_severity,
+            )
+        )
+    elif PLACEHOLDER_RE.match(declared_branch):
+        findings.append(
+            missing(
+                "report-field-branch",
+                "REPORT_FIELD_PLACEHOLDER",
+                f"{relative}: `branch` is still a template placeholder (`{declared_branch}`)",
+                severity=finding_severity,
+            )
+        )
+    else:
+        code, out = git.run("rev-parse", "--abbrev-ref", "HEAD")
+        current_branch = out.strip() if code == 0 else None
+        result["resolved"]["branch_current"] = current_branch
+        result["resolved"]["branch_ahead"] = None
+        result["resolved"]["branch_behind"] = None
+        if current_branch is None:
+            findings.append(
+                missing("git", "GIT_UNAVAILABLE", "cannot determine the current branch (not a git work tree?)")
+            )
+        elif current_branch == declared_branch:
+            branch_name = declared_branch
+        elif git.rev_parse(f"refs/heads/{declared_branch}"):
+            branch_name = declared_branch
+            findings.append(
+                missing(
+                    "branch-diverged",
+                    "BRANCH_DIVERGED",
+                    f"{relative}: report declares branch `{declared_branch}` but HEAD is on "
+                    f"`{current_branch}`; that branch exists locally — reconcile before resuming",
+                    severity="warning" if is_historical else "error",
+                )
+            )
+        else:
+            findings.append(
+                missing(
+                    "branch-missing",
+                    "BRANCH_MISSING",
+                    f"{relative}: declared branch `{declared_branch}` does not exist locally and "
+                    f"HEAD is on `{current_branch}` (renamed, deleted, or never pushed)",
+                    severity="warning" if is_historical else "error",
+                )
+            )
+        anchor_branch = branch_name or current_branch
+        if anchor_branch:
+            if git.rev_parse(f"refs/remotes/origin/{anchor_branch}"):
+                ahead = int(git.run("rev-list", "--count", f"origin/{anchor_branch}..{anchor_branch}")[1].strip() or 0)
+                behind = int(git.run("rev-list", "--count", f"{anchor_branch}..origin/{anchor_branch}")[1].strip() or 0)
+                result["resolved"]["branch_ahead"] = ahead
+                result["resolved"]["branch_behind"] = behind
+                if ahead or behind:
+                    detail = (
+                        f"branch `{anchor_branch}` diverges from `origin/{anchor_branch}` "
+                        f"({ahead} ahead, {behind} behind)"
+                    )
+                    findings.append(missing("remote-tracking", "REMOTE_DIVERGED", detail))
+            else:
+                result["resolved"]["branch_ahead"] = "unpublished"
+                findings.append(
+                    missing(
+                        "remote-tracking",
+                        "BRANCH_UNPUBLISHED",
+                        f"branch `{anchor_branch}` has no `origin/` tracking ref; work exists only locally",
+                        severity="warning",
+                    )
+                )
+
+    # ---- base commit -------------------------------------------------------
+    base_raw = (result["base_commit"] or "").strip()
+    declared_base = base_raw
+    if not SHA_RE.match((base_raw or "").lower()):
+        if base_raw and not PLACEHOLDER_RE.match(base_raw):
+            findings.append(
+                missing(
+                    "report-field-base-commit",
+                    "REPORT_FIELD_INVALID",
+                    f"{relative}: `base_commit` is not a hex SHA (`{base_raw}`)",
+                    severity=finding_severity,
+                )
+            )
+        if base_raw and SHA_RE.match(base_raw.lower()):
+            # Valid anchor, just not resolvable here; keep it for diagnostics and
+            # for the "different checkout" determination.
+            declared_base = base_raw
+            result["resolved"]["declared_base_commit"] = base_raw
+        elif default_base_commit:
+            declared_base = default_base_commit
+            result["resolved"]["base_commit_source"] = "mission-file default"
+            if declared_base in (git.rev_parse("refs/remotes/origin/main") or "", git.rev_parse("main") or ""):
+                findings.append(
+                    missing(
+                        "report-field-base-commit",
+                        "BASE_COMMIT_OMITTED",
+                        f"{relative}: base commit omitted; defaulted to `{declared_base}` (reported outcome is "
+                        "probably a plan, not an execution) — record base_commit in the report",
+                        severity="warning",
+                    )
+                )
+        else:
+            declared_base = ""
+
+    resolved_base = git.rev_parse(declared_base) if declared_base else None
+    if declared_base and "base_commit" not in result["resolved"] and declared_base != base_raw:
+        if resolved_base is None:
+            findings.append(
+                missing(
+                    "base-commit-resolvable",
+                    "BASE_COMMIT_UNRESOLVED",
+                    f"{relative}: declared base_commit `{declared_base}` does not resolve in this repository "
+                    "(different checkout, shallow clone, or fabricated value); workspace attribution falls back "
+                    "to the running session",
+                    severity="warning",
+                )
+            )
+        else:
+            result["resolved"]["base_commit"] = resolved_base
+
+    # ---- head commit & drift ----------------------------------------------
+    head_raw = (result["head_commit"] or "").strip()
+    declared_head = head_raw
+    if not head_raw or PLACEHOLDER_RE.match(head_raw):
+        findings.append(
+            missing(
+                "report-field-head-commit",
+                "REPORT_FIELD_PLACEHOLDER" if head_raw else "REPORT_FIELD_MISSING",
+                f"{relative}: `head_commit` is missing or a placeholder (`{head_raw}`); "
+                "drift cannot be verified against this record",
+                severity=finding_severity,
+            )
+        )
+
+    commits_since_base: list[str] = []
+    if resolved_base and live_head:
+        commits_since_base = git.commits_since(resolved_base)
+        result["resolved"]["commits_since_base"] = len(commits_since_base)
+        result["resolved"]["unreported_commits"] = commits_since_base
+
+    # Work that is not covered by the record: anything committed after the
+    # reported head. When the head is not a resolvable commit there is nothing to
+    # compare against, so only the working tree can serve as evidence.
+    commits_since_head: list[str] = []
+    if result["resolved"].get("head_commit") not in (None, "uncommitted") and live_head:
+        reported = result["resolved"]["head_commit"]
+        if git.is_ancestor(reported, live_head) is True:
+            commits_since_head = git.commits_since(reported)
+            result["resolved"]["commits_since_head"] = len(commits_since_head)
+
+    if declared_head and not PLACEHOLDER_RE.match(declared_head):
+        if declared_head == "uncommitted":
+            # Verified by the workspace-cleanliness check below, which uses the
+            # full porcelain status (untracked files included).
+            result["resolved"]["head_commit"] = "uncommitted"
+        elif not SHA_RE.match(declared_head):
+            if PLACEHOLDER_RE.match(declared_head):
+                pass
+            else:
+                findings.append(
+                    missing(
+                        "report-field-head-commit",
+                        "REPORT_FIELD_INVALID",
+                        f"{relative}: `head_commit` is neither a SHA nor `uncommitted` (`{declared_head}`)",
+                    )
+                )
+        else:
+            resolved_head = git.rev_parse(declared_head)
+            if resolved_head is None:
+                findings.append(
+                    missing(
+                        "head-commit",
+                        "HEAD_MISSING",
+                        f"{relative}: declared head_commit `{declared_head}` does not exist in this repository",
+                    )
+                )
+            else:
+                result["resolved"]["head_commit"] = resolved_head
+                if live_head and resolved_head != live_head:
+                    ancestor = git.is_ancestor(resolved_head, live_head)
+                    if ancestor is True:
+                        newer = git.commits_since(resolved_head)
+                        result["resolved"]["newer_commits"] = newer
+                        registration_only = commits_touch_only_records(git, resolved_head, live_head)
+                        result["resolved"]["registration_only_commits"] = registration_only
+                        if registration_only:
+                            findings.append(
+                                missing(
+                                    "head-commit",
+                                    "HEAD_DRIFT_REGISTRATION",
+                                    f"{relative}: {len(newer)} newer commit(s) only touch mission records "
+                                    "(registration-commit pattern, Core MISSION-006); no implementation is unreported",
+                                    severity="warning",
+                                )
+                            )
+                        else:
+                            findings.append(
+                                missing(
+                                    "head-commit",
+                                    "HEAD_DRIFT",
+                                    f"{relative}: HEAD advanced after the reported head_commit "
+                                    f"`{resolved_head[:12]}` — {len(newer)} newer commit(s) not covered by the report",
+                                    severity="warning" if is_historical else "error",
+                                )
+                            )
+                        declared_date = git.commit_date(resolved_head)
+                        if report_date and declared_date:
+                            report_epoch = date_epoch(report_date)
+                            declared_epoch = date_epoch(declared_date)
+                            if declared_epoch and report_epoch and declared_epoch > report_epoch:
+                                findings.append(
+                                    missing(
+                                        "report-chronology",
+                                        "REPORT_PREDATES_HEAD",
+                                        f"{relative}: report date {report_date} is earlier than its declared "
+                                        "head_commit commit date; the record is chronologically impossible",
+                                    )
+                                )
+                    elif ancestor is False:
+                        only_live = git.commits_since(resolved_head)
+                        findings.append(
+                            missing(
+                                "head-commit",
+                                "HEAD_DIVERGED",
+                                f"{relative}: reported head_commit `{resolved_head[:12]}` is not an ancestor of "
+                                f"HEAD; {len(only_live)} commit(s) on HEAD are not reachable from the report",
+                            )
+                        )
+                    else:
+                        findings.append(
+                            missing(
+                                "head-commit",
+                                "HISTORY_UNVERIFIABLE",
+                                f"{relative}: ancestry of `{resolved_head[:12]}` vs HEAD could not be verified",
+                            )
+                        )
+
+    # ---- workspace cleanliness --------------------------------------------
+    # Scope the workspace check to the session's own anchor: when the report
+    # declares `uncommitted`, the carrying session is assumed to be a checkout of
+    # the base commit (the delivery report records the base commit it started
+    # from). When a base commit is known but not checked out, a "clean" result
+    # would be meaningless, so the check is skipped rather than guessed.
+    # The working tree observed here belongs to whoever is resuming. It can only
+    # be attributed to the report when the report's base commit is in HEAD's
+    # history (the session branches from that base, as delivery reports record).
+    base_in_history = (
+        resolved_base is None
+        or live_head is None
+        or resolved_base == live_head
+        or git.is_ancestor(resolved_base, live_head) is True
+    )
+    if resolved_base is None and result["resolved"].get("declared_base_commit"):
+        # A valid-looking base that is absent here means this is another checkout
+        # of the same branch; the record still describes the session in progress.
+        base_in_history = True
+        result["resolved"]["workspace_attribution"] = "fallback (declared base is not in this checkout)"
+    worktree_applicable = is_latest and not legacy_record and not is_historical and base_in_history
+    dirty: list[str] = []
+    if not is_latest:
+        result["resolved"]["worktree_anchor"] = "skipped (not the latest report)"
+    elif is_historical:
+        result["resolved"]["worktree_anchor"] = "skipped (historical record: outcome already closed)"
+    elif legacy_record:
+        result["resolved"]["worktree_anchor"] = "skipped (record predates the structured continuity contract)"
+    elif not base_in_history:
+        result["resolved"]["worktree_anchor"] = (
+            "skipped (declared base commit is not an ancestor of HEAD)"
+        )
+    if worktree_applicable:
+        result["resolved"]["worktree_anchor"] = "verified against the working tree"
+    if worktree_applicable and git.available:
+        code, out = git.run("status", "--porcelain=v1", "--untracked-files=all")
+        if code != 0:
+            worktree_applicable = False
+            findings.append(missing("git", "GIT_UNAVAILABLE", "`git status` failed"))
+        else:
+            dirty = [line.strip() for line in out.splitlines() if line.strip()]
+            result["resolved"]["worktree_dirty"] = dirty
+            reported_uncommitted = declared_head == "uncommitted"
+            if reported_uncommitted and not dirty:
+                findings.append(
+                    missing(
+                        "workspace-cleanliness",
+                        "WORKTREE_CLEAN_VS_UNCOMMITTED",
+                        f"{relative}: report says changes are uncommitted, but the working tree is clean "
+                        "(work was committed, dropped, or lost)",
+                    )
+                )
+            elif not reported_uncommitted and dirty:
+                findings.append(
+                    missing(
+                        "workspace-cleanliness",
+                        "WORKTREE_DIRTY",
+                        f"{relative}: report does not declare uncommitted work, but {len(dirty)} path(s) are "
+                        "modified/untracked (interrupted work or unreported changes)",
+                    )
+                )
+
+    # ---- completeness of the reported state --------------------------------
+    if worktree_applicable and not blocked_like and not PLACEHOLDER_RE.match(declared_head or "<unset>"):
+        pending_value = first_field(items, "pending work")
+        blocker_value = first_field(items, "blockers")
+        pending_is_none = bool(pending_value) and bool(re.match(r"^none\b", pending_value.strip(), re.IGNORECASE))
+        blockers_is_none = bool(blocker_value) and bool(re.match(r"^none\b", blocker_value.strip(), re.IGNORECASE))
+        unreported = dirty or commits_since_head
+        if pending_is_none and blockers_is_none and unreported:
+            evidence = []
+            if dirty:
+                evidence.append(f"{len(dirty)} uncommitted path(s)")
+            if commits_since_head:
+                evidence.append(f"{len(commits_since_head)} commit(s) after the reported head")
+            findings.append(
+                missing(
+                    "pending-work-accuracy",
+                    "PENDING_WORK_MISREPORTED",
+                    f"{relative}: continuity block declares no pending work/blockers, but the workspace shows "
+                    + " and ".join(evidence),
+                )
+            )
+
+    # ---- recovery hypotheses ----------------------------------------------
+    if unresolved > max_hypotheses:
+        findings.append(
+            missing(
+                "recovery-record",
+                "UNRESOLVED_DUPLICATED",
+                f"{relative}: 'unresolved' is mentioned {unresolved} times (max {max_hypotheses}); unresolved "
+                "hypotheses must appear as a single consolidated list, not as accumulated prose",
+            )
+        )
+    if blocked_like and not hypotheses:
+        findings.append(
+            missing(
+                "recovery-record",
+                "RECOVERY_HYPOTHESES_MISSING",
+                f"{relative}: state is {result['outcome_state']} but no `H-NN` failed hypotheses are recorded; "
+                "the next session would repeat ruled-out attempts",
+                severity="error",
+            )
+        )
+
+    # ---- expected head (branch handoff) -----------------------------------
+    if expect_head:
+        expect_sha = git.rev_parse(expect_head)
+        result["resolved"]["expect_head"] = expect_sha
+        if expect_sha is None:
+            findings.append(
+                missing(
+                    "handoff-head",
+                    "EXPECTED_HEAD_MISSING",
+                    f"--expect-head `{expect_head}` does not resolve in this repository",
+                )
+            )
+        elif live_head and expect_sha != live_head:
+            beyond = git.commits_since(expect_sha) if git.is_ancestor(expect_sha, live_head) is True else []
+            if beyond and commits_touch_only_records(git, expect_sha, live_head):
+                findings.append(
+                    missing(
+                        "handoff-head",
+                        "EXPECTED_HEAD_ADVANCED_REGISTRATION",
+                        f"handoff commit `{expect_sha[:12]}` is in history; only {len(beyond)} registration "
+                        "commit(s) that write mission records come after it (Core MISSION-006 pattern)",
+                        severity="warning",
+                    )
+                )
+            else:
+                findings.append(
+                    missing(
+                        "handoff-head",
+                        "EXPECTED_HEAD_MISMATCH",
+                        f"expected HEAD `{expect_sha[:12]}` (handoff target) but the workspace is at "
+                        f"`{live_head[:12]}`"
+                        + (f" with {len(beyond)} commit(s) after it" if beyond else ""),
+                    )
+                )
+
+    return result
+
+
+def date_epoch(value: str) -> int | None:
+    match = re.match(r"^(\d{4})-(\d{2})-(\d{2})", value.strip())
+    if not match:
+        return None
+    import calendar
+    import datetime
+
+    try:
+        parsed = datetime.date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    except ValueError:
+        return None
+    return calendar.timegm(parsed.timetuple())
+
+
+# -------------------------------------------------------------- duplicates ---
+
+
+def check_duplicates(repo: Path) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = []
+    forbidden = {
+        "STATE.json": "state store",
+        "MEMORY.md": "memory file",
+        "NOTES.md": "ad-hoc notes file",
+        "TODO.md": "ad-hoc task file",
+        "CONTEXT.md": "context file",
+    }
+    for name, kind in forbidden.items():
+        if (repo / name).exists():
+            findings.append(
+                missing(
+                    "no-competing-state",
+                    "COMPETING_STATE_FOUND",
+                    f"`{name}` is a {kind} competing with harness/reports/ + Git (continuity.md §1 prohibition)",
+                )
+            )
+    for directory in ("harness/state", "harness/continuity", "harness/transcripts", "harness/sessions"):
+        if (repo / directory).exists():
+            findings.append(
+                missing(
+                    "no-competing-state",
+                    "COMPETING_STATE_FOUND",
+                    f"`{directory}/` is a parallel continuity store; continuity must use harness/missions/, "
+                    "harness/reports/, DECISIONS.md and Git only",
+                )
+            )
+    for path in repo.glob(".env"):
+        findings.append(
+            missing(
+                "secret-hygiene",
+                "SECRET_FILE_PRESENT",
+                f"`{path.name}` exists in the workspace; credentials must stay outside the repository (RJ-1)",
+                severity="warning",
+            )
+        )
+    return findings
+
+
+# ---------------------------------------------------------------------- main ---
+
+
+def select_reports(repo: Path, requested: list[str], notes: list[str]) -> tuple[list[Path], list[Path]]:
+    """Return (reports, latest).
+
+    Every discovered report is reconciled for report-level integrity (anchors,
+    drift, recovery records). The workspace-cleanliness and pending-work checks
+    describe the session that is running now, so they are applied only to the
+    report that represents the current session — per continuity.md, the latest
+    report — keeping a clean workspace from being reported as drift by every
+    older report.
+    """
+    reports_dir = repo / "harness" / "reports"
+    if requested:
+        selected = [Path(item) for item in requested]
+        return selected, selected
+    if not reports_dir.is_dir():
+        notes.append("harness/reports/ does not exist; nothing to reconcile")
+        return [], []
+    candidates = sorted(
+        path for path in reports_dir.iterdir() if path.is_file() and REPORT_NAME_RE.match(path.name)
+    )
+    if not candidates:
+        notes.append("no MISSION-*-report.md files found under harness/reports/")
+        return [], []
+    latest = [max(candidates, key=lambda path: (path.stat().st_mtime, path.name))]
+    return candidates, latest
+
+
+def main(argv: list[str] | None = None) -> int:
+    started = time.monotonic()
+    parser = argparse.ArgumentParser(
+        prog="continuity-check",
+        description="Reconcile persisted mission reports against live Git state (read-only).",
+        add_help=True,
+    )
+    parser.add_argument("--repo", default=".", help="repository/worktree root (default: current directory)")
+    parser.add_argument(
+        "--report",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="report to reconcile (repeatable; default: all harness/reports/MISSION-*-report.md)",
+    )
+    parser.add_argument("--expect-head", metavar="SHA", help="commit a handoff claims should be checked out")
+    parser.add_argument(
+        "--check-duplicates",
+        action="store_true",
+        help="also detect competing state stores and secret files in the workspace",
+    )
+    parser.add_argument(
+        "--max-hypotheses",
+        type=int,
+        default=1,
+        metavar="N",
+        help="maximum times 'unresolved' may appear in a continuity block (default: 1)",
+    )
+    parser.add_argument(
+        "--no-fetch",
+        action="store_true",
+        help="accepted for symmetry: this tool never fetches (network is out of contract scope)",
+    )
+    parser.add_argument("--json", action="store_true", help="explicit no-op: output is always the JSON envelope")
+    parser.add_argument("--version", action="version", version=f"continuity-check {VERSION}")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:  # --help / --version exit cleanly with their own output
+        if exc.code == 0:
+            return 0
+        return emit_input_error(
+            "invalid command-line arguments",
+            "Run `continuity-check --help` for the accepted options.",
+            {"argv": list(sys.argv[1:] if argv is None else argv)},
+            started,
+        )
+
+    repo = Path(args.repo).expanduser().resolve()
+    if not repo.is_dir():
+        return emit_input_error(
+            f"--repo `{args.repo}` is not a directory",
+            "Point --repo at the repository/worktree root.",
+            {"repo": str(repo)},
+            started,
+        )
+    if not (repo / ".git").exists():
+        return emit_input_error(
+            f"--repo `{args.repo}` is not a Git work tree (no .git entry)",
+            "Continuity reconciliation compares reports against Git; run it inside the repository.",
+            {"repo": str(repo)},
+            started,
+        )
+    if args.max_hypotheses < 0:
+        return emit_input_error(
+            "--max-hypotheses must be >= 0",
+            "Use 0 to disable the check, or 1 (default) for one consolidated statement.",
+            {"max_hypotheses": args.max_hypotheses},
+            started,
+        )
+
+    git = Git(repo)
+    code, out = git.run("rev-parse", "--abbrev-ref", "HEAD")
+    live_head = git.rev_parse("HEAD")
+    if not git.available or code != 0:
+        return emit_input_error(
+            "Git is unavailable or the repository has no readable HEAD",
+            "Run `git status` manually and reconcile the report by hand; record the limitation.",
+            {"repo": str(repo), "git_errors": git.errors},
+            started,
+        )
+
+    warnings: list[str] = []
+    reports, latest = select_reports(repo, args.report, warnings)
+    latest_set = {str(path.relative_to(repo).as_posix()) if path.is_absolute() and repo in path.parents else str(path) for path in latest}
+
+    # Default base commit: the mission file named by the report's `mission` id.
+    default_base_by_mission: dict[str, str] = {}
+    for mission_file in sorted((repo / "harness" / "missions").glob("MISSION-*.md")):
+        text = mission_file.read_text(encoding="utf-8", errors="replace")
+        fields, _ = parse_front_matter(text)
+        match = re.search(r"base_commit:\s*[\"']?([0-9a-f]{7,40})", text)
+        if match and fields.get("id"):
+            default_base_by_mission[fields["id"]] = match.group(1)
+
+    results = []
+    for report in reports:
+        if not report.is_absolute():
+            report = repo / report
+        if not report.is_file():
+            results.append(
+                {
+                    "report": str(report),
+                    "mission": None,
+                    "status": None,
+                    "outcome_state": None,
+                    "branch": None,
+                    "base_commit": None,
+                    "head_commit": None,
+                    "resolved": {},
+                    "findings": [
+                        missing(
+                            "report-readable",
+                            "REPORT_NOT_FOUND",
+                            f"`{report}` does not exist (mission-record continuity is unavailable)",
+                        )
+                    ],
+                }
+            )
+            continue
+        fields_preview, _ = parse_front_matter(report.read_text(encoding="utf-8", errors="replace"))
+        default_base = default_base_by_mission.get(fields_preview.get("id", "")) or default_base_by_mission.get(
+            fields_preview.get("mission", "")
+        )
+        results.append(
+            reconcile_report(
+                report,
+                repo,
+                git,
+                head=live_head,
+                expect_head=args.expect_head,
+                max_hypotheses=args.max_hypotheses,
+                default_base_commit=default_base,
+                report_date=fields_preview.get("date"),
+                is_latest=report.relative_to(repo).as_posix() in latest_set
+                if repo in report.parents
+                else str(report) in latest_set,
+            )
+        )
+
+    if args.check_duplicates:
+        extra = check_duplicates(repo)
+        if extra:
+            results.append(
+                {
+                    "report": "(workspace)",
+                    "mission": None,
+                    "status": None,
+                    "outcome_state": None,
+                    "branch": None,
+                    "base_commit": None,
+                    "head_commit": None,
+                    "resolved": {},
+                    "findings": extra,
+                }
+            )
+
+    totals = {"error": 0, "warning": 0}
+    for result in results:
+        for finding in result["findings"]:
+            totals[finding["severity"]] = totals.get(finding["severity"], 0) + 1
+
+    status = "drift" if totals["error"] > 0 else ("ok" if totals["warning"] == 0 else "ok-with-warnings")
+    data = {
+        "status": status,
+        "repo": str(repo),
+        "head": live_head,
+        "branch": out.strip(),
+        "invocation": "continuity-check --repo .",
+        "summary": {
+            "reports_checked": len(reports),
+            "error_findings": totals["error"],
+            "warning_findings": totals["warning"],
+            "codes": sorted({f["code"] for r in results for f in r["findings"]}),
+        },
+        "reports": results,
+        "checks_performed": [
+            "report-front-matter",
+            "continuity-section",
+            "continuity-outcome",
+            "git-anchors (branch, base_commit, head_commit, remote tracking)",
+            "history-drift",
+            "report-chronology",
+            "workspace-cleanliness",
+            "pending-work-accuracy",
+            "recovery-record",
+            "handoff-head",
+        ]
+        + (["no-competing-state", "secret-hygiene"] if args.check_duplicates else []),
+        "limitations": [
+            "Read-only and Git-only: report predictions that no artifact records cannot be validated.",
+            "Remote divergence uses the local remote-tracking refs; this tool never fetches.",
+            "The workspace-cleanliness check is skipped when the report's base commit is not checked out.",
+        ],
+    }
+    data["summary_line"] = (
+        f"reconciled {len(reports)} report(s) at {live_head[:12] if live_head else 'unknown'}: "
+        f"{totals['error']} error, {totals['warning']} warning finding(s)"
+    )
+    data["summary"]["codes"] = sorted({f["code"] for r in results for f in r["findings"]})
+
+    if totals["error"] > 0:
+        return emit_drift(data, warnings, started)
+    return emit_ok(data, warnings, started)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
